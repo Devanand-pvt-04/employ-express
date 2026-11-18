@@ -1,0 +1,321 @@
+"""Connection tests for IMAP, SMTP, Telegram and Ollama (SET-3).
+
+Each tester takes the non-secret settings plus the decrypted secret and returns a
+CheckResult whose message says, in plain words, what to fix.
+"""
+
+import imaplib
+import smtplib
+import socket
+import ssl
+from email.message import EmailMessage
+
+import httpx
+
+from app.schemas import CheckResult
+
+DEFAULTS: dict[str, dict] = {
+    "imap": {"host": "imap.gmail.com", "port": 993, "username": ""},
+    "smtp": {"host": "smtp.gmail.com", "port": 465, "username": "", "from_name": "EmployExpress"},
+    "telegram": {"chat_id": ""},
+    "ollama": {"url": "", "model": ""},  # filled from instance settings when empty
+}
+
+ALLOWED_FIELDS: dict[str, set[str]] = {k: set(v) for k, v in DEFAULTS.items()}
+
+SECRET_LABEL = {
+    "imap": "app password",
+    "smtp": "app password",
+    "telegram": "bot token",
+    "ollama": None,  # Ollama has no secret
+}
+
+
+def _network_error(exc: BaseException, host: str, port: int | str) -> CheckResult | None:
+    if isinstance(exc, socket.gaierror):
+        return CheckResult(
+            ok=False,
+            message=f"Can't find the server {host}. Check the host name "
+            "and your internet connection.",
+            detail=str(exc),
+        )
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return CheckResult(
+            ok=False,
+            message=f"{host}:{port} didn't answer in time. Check the port "
+            "and whether a firewall blocks it.",
+            detail=str(exc),
+        )
+    if isinstance(exc, ConnectionRefusedError):
+        return CheckResult(
+            ok=False,
+            message=f"{host} refused the connection on port {port}. Check the port.",
+            detail=str(exc),
+        )
+    if isinstance(exc, ssl.SSLError):
+        return CheckResult(
+            ok=False,
+            message=f"Secure connection to {host}:{port} failed. Check "
+            "the port (IMAP 993, SMTP 465 or 587).",
+            detail=str(exc),
+        )
+    if isinstance(exc, OSError):
+        return CheckResult(ok=False, message=f"Couldn't connect to {host}:{port}.", detail=str(exc))
+    return None
+
+
+def _missing(fields: dict[str, str]) -> CheckResult | None:
+    empty = [label for label, value in fields.items() if not value]
+    if empty:
+        return CheckResult(ok=False, message="Fill in " + ", ".join(empty) + " first.")
+    return None
+
+
+# --- IMAP --------------------------------------------------------------------
+
+
+def test_imap(settings: dict, secret: str | None, timeout: float) -> CheckResult:
+    host, port, user = settings.get("host"), settings.get("port"), settings.get("username")
+    if err := _missing({"host": host, "port": port, "email address": user, "app password": secret}):
+        return err
+    try:
+        conn = imaplib.IMAP4_SSL(host, int(port), timeout=timeout)
+    except Exception as exc:  # noqa: BLE001
+        return _network_error(exc, host, port) or CheckResult(
+            ok=False, message="Couldn't connect to the IMAP server.", detail=str(exc)
+        )
+    try:
+        try:
+            conn.login(user, secret)
+        except imaplib.IMAP4.error as exc:
+            text = str(exc)
+            if "AUTHENTICATIONFAILED" in text or "Invalid credentials" in text:
+                msg = (
+                    "The server rejected the email or app password. Use the 16-character app "
+                    "password, not your Google password."
+                )
+            else:
+                msg = "Sign-in failed."
+            return CheckResult(ok=False, message=msg, detail=text)
+        status, data = conn.select("INBOX", readonly=True)
+        if status != "OK":
+            return CheckResult(
+                ok=False, message="Signed in, but couldn't open INBOX.", detail=str(data)
+            )
+        count = int(data[0]) if data and data[0] else 0
+        return CheckResult(
+            ok=True, message=f"Connected to {user}. INBOX has {count} messages (opened read-only)."
+        )
+    finally:
+        try:
+            conn.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# --- SMTP --------------------------------------------------------------------
+
+
+def test_smtp(
+    settings: dict, secret: str | None, timeout: float, send_to: str | None = None
+) -> CheckResult:
+    host, port, user = settings.get("host"), settings.get("port"), settings.get("username")
+    if err := _missing({"host": host, "port": port, "email address": user, "app password": secret}):
+        return err
+    port = int(port)
+    try:
+        if port == 465:
+            server: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=timeout)
+        else:
+            server = smtplib.SMTP(host, port, timeout=timeout)
+            server.ehlo()
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+    except Exception as exc:  # noqa: BLE001
+        return _network_error(exc, host, port) or CheckResult(
+            ok=False, message="Couldn't connect to the SMTP server.", detail=str(exc)
+        )
+    try:
+        try:
+            server.login(user, secret)
+        except smtplib.SMTPAuthenticationError as exc:
+            return CheckResult(
+                ok=False,
+                message="The server rejected the email or app password. "
+                "Use the 16-character app password.",
+                detail=str(exc),
+            )
+        except smtplib.SMTPException as exc:
+            return CheckResult(ok=False, message="Sign-in failed.", detail=str(exc))
+        if not send_to:
+            return CheckResult(ok=True, message=f"Signed in to {host} as {user}.")
+        msg = EmailMessage()
+        msg["From"] = f"{settings.get('from_name') or 'EmployExpress'} <{user}>"
+        msg["To"] = send_to
+        msg["Subject"] = "EmployExpress test email"
+        msg.set_content("Your EmployExpress email digests will arrive like this.")
+        try:
+            server.send_message(msg)
+        except smtplib.SMTPException as exc:
+            return CheckResult(
+                ok=False, message="Signed in, but sending the test email failed.", detail=str(exc)
+            )
+        return CheckResult(ok=True, message=f"Signed in and sent a test email to {send_to}.")
+    finally:
+        try:
+            server.quit()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# --- Telegram ------------------------------------------------------------------
+
+TELEGRAM_API = "https://api.telegram.org"
+
+
+def _telegram_error(resp: httpx.Response) -> str:
+    try:
+        return resp.json().get("description", resp.text)
+    except ValueError:
+        return resp.text
+
+
+def test_telegram(
+    settings: dict, secret: str | None, timeout: float, client: httpx.Client | None = None
+) -> CheckResult:
+    if not secret:
+        return CheckResult(ok=False, message="Fill in the bot token first.")
+    own = client is None
+    client = client or httpx.Client(timeout=timeout)
+    try:
+        try:
+            me = client.get(f"{TELEGRAM_API}/bot{secret}/getMe")
+        except httpx.HTTPError as exc:
+            return CheckResult(
+                ok=False,
+                message="Couldn't reach Telegram. Check your internet connection.",
+                detail=str(exc),
+            )
+        if me.status_code in (401, 404):
+            return CheckResult(
+                ok=False,
+                message="Telegram rejected the bot token. Copy it again from @BotFather.",
+                detail=_telegram_error(me),
+            )
+        if me.status_code != 200:
+            return CheckResult(
+                ok=False, message="Telegram returned an error.", detail=_telegram_error(me)
+            )
+        bot = me.json().get("result", {}).get("username", "your bot")
+        chat_id = settings.get("chat_id")
+        if not chat_id:
+            return CheckResult(
+                ok=False,
+                message=f"Token works for @{bot}. Now send /start to the "
+                "bot and press Find my chat ID.",
+            )
+        sent = client.post(
+            f"{TELEGRAM_API}/bot{secret}/sendMessage",
+            json={"chat_id": chat_id, "text": "EmployExpress test: alerts will arrive here."},
+        )
+        if sent.status_code == 200:
+            return CheckResult(ok=True, message=f"@{bot} sent you a test message.")
+        desc = _telegram_error(sent)
+        if sent.status_code == 403:
+            msg = f"@{bot} can't message you. Open the bot in Telegram and press Start."
+        elif "chat not found" in desc.lower():
+            msg = "Chat not found. Send /start to the bot, then press Find my chat ID."
+        else:
+            msg = "Telegram couldn't deliver the test message."
+        return CheckResult(ok=False, message=msg, detail=desc)
+    finally:
+        if own:
+            client.close()
+
+
+def find_telegram_chat_id(
+    secret: str | None, timeout: float, client: httpx.Client | None = None
+) -> tuple[str | None, CheckResult]:
+    """Look at the bot's recent messages for the chat that sent /start."""
+    if not secret:
+        return None, CheckResult(ok=False, message="Fill in the bot token first.")
+    own = client is None
+    client = client or httpx.Client(timeout=timeout)
+    try:
+        try:
+            resp = client.get(f"{TELEGRAM_API}/bot{secret}/getUpdates")
+        except httpx.HTTPError as exc:
+            return None, CheckResult(ok=False, message="Couldn't reach Telegram.", detail=str(exc))
+        if resp.status_code in (401, 404):
+            return None, CheckResult(
+                ok=False, message="Telegram rejected the bot token.", detail=_telegram_error(resp)
+            )
+        if resp.status_code == 409:
+            return None, CheckResult(
+                ok=False,
+                message="This bot has a webhook set, so its "
+                "messages can't be read here. Delete the webhook or use a "
+                "new bot.",
+                detail=_telegram_error(resp),
+            )
+        if resp.status_code != 200:
+            return None, CheckResult(
+                ok=False, message="Telegram returned an error.", detail=_telegram_error(resp)
+            )
+        for update in reversed(resp.json().get("result", [])):
+            chat = (update.get("message") or {}).get("chat") or {}
+            if chat.get("type") == "private" and chat.get("id") is not None:
+                name = chat.get("username") or chat.get("first_name") or "you"
+                return str(chat["id"]), CheckResult(ok=True, message=f"Found the chat with {name}.")
+        return None, CheckResult(
+            ok=False,
+            message="No messages yet. Open your bot in Telegram, send /start, then try again.",
+        )
+    finally:
+        if own:
+            client.close()
+
+
+# --- Ollama --------------------------------------------------------------------
+
+
+def test_ollama(settings: dict, timeout: float, client: httpx.Client | None = None) -> CheckResult:
+    url = (settings.get("url") or "").rstrip("/")
+    model = settings.get("model") or ""
+    if err := _missing({"URL": url, "model": model}):
+        return err
+    own = client is None
+    client = client or httpx.Client(timeout=timeout)
+    try:
+        try:
+            resp = client.get(f"{url}/api/tags")
+        except httpx.HTTPError as exc:
+            hint = (
+                " Inside Docker, use http://host.docker.internal:11434."
+                if "localhost" in url or "127.0.0.1" in url
+                else ""
+            )
+            return CheckResult(
+                ok=False,
+                message=f"Can't reach Ollama at {url}. Is it running (ollama serve)?{hint}",
+                detail=str(exc),
+            )
+        if resp.status_code != 200:
+            return CheckResult(
+                ok=False,
+                message=f"{url} answered, but not like Ollama (HTTP {resp.status_code}).",
+                detail=resp.text[:300],
+            )
+        names = [m.get("name", "") for m in resp.json().get("models", [])]
+        wanted = model if ":" in model else f"{model}:latest"
+        if model in names or wanted in names:
+            return CheckResult(ok=True, message=f"Ollama is running and {model} is ready.")
+        have = ", ".join(names) if names else "none"
+        return CheckResult(
+            ok=False,
+            message=f"Ollama is running, but {model} isn't pulled. Run: ollama pull {model}",
+            detail=f"Models on this machine: {have}",
+        )
+    finally:
+        if own:
+            client.close()
