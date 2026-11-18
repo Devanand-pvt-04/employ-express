@@ -1,0 +1,52 @@
+import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './auth'
+import Login from './pages/Login'
+import PreferencesPage from './pages/Preferences'
+import SetupPage from './pages/Setup'
+
+// Screens from later milestones, shown so the shape of the app is visible.
+const LATER = ['Jobs', 'Tracker', 'Profile', 'LinkedIn coach', 'Review']
+
+export default function App() {
+  const { user, loading, logout } = useAuth()
+
+  if (loading) return <div className="center muted">Loading…</div>
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    )
+  }
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <span className="brand">EmployExpress</span>
+        <nav>
+          <NavLink to="/setup">Setup</NavLink>
+          <NavLink to="/preferences">Preferences</NavLink>
+          {LATER.map((label) => (
+            <span key={label} className="nav-later" title="Coming in a later milestone">
+              {label}
+            </span>
+          ))}
+        </nav>
+        <div className="who">
+          <span className="muted">{user.display_name || user.email}</span>
+          <button className="link" onClick={logout}>
+            Sign out
+          </button>
+        </div>
+      </header>
+      <main>
+        <Routes>
+          <Route path="/setup" element={<SetupPage />} />
+          <Route path="/preferences" element={<PreferencesPage />} />
+          <Route path="*" element={<Navigate to="/setup" replace />} />
+        </Routes>
+      </main>
+    </div>
+  )
+}
