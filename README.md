@@ -23,7 +23,7 @@ python scripts/gen_keys.py >> .env     # adds a session secret and an encryption
 docker compose up -d --build
 ```
 
-Open <http://localhost:8080>, create your account, and follow the **Setup** screen.
+Open <http://localhost:8090>, create your account, and follow the **Setup** screen.
 
 Keep `.env` safe. If you lose `EE_ENCRYPTION_KEY`, stored app passwords and bot tokens can't be
 decrypted and you'll need to enter them again.
@@ -63,7 +63,7 @@ app is stopped.
 
 One instance holds up to 4 accounts, each with separate data. The UI is bound to `localhost` by
 default. To let others on your network use it, change the `web` port mapping in
-`docker-compose.yml` to `"${EE_WEB_PORT:-8080}:80"`. Once everyone has an account, set
+`docker-compose.yml` to `"${EE_WEB_PORT:-8090}:80"`. Once everyone has an account, set
 `EE_ALLOW_SIGNUP=false` in `.env`. Each friend can also run their own copy.
 
 ## Configuration
@@ -82,7 +82,7 @@ the database. Nothing user-specific is hardcoded.
 | `EE_OLLAMA_URL` | `http://host.docker.internal:11434` in `.env.example` | Default Ollama URL; each user can override it. |
 | `EE_OLLAMA_MODEL` | `llama3.1:8b` | Default model; each user can override it. |
 | `EE_SECURE_COOKIES` | `false` | Set `true` if you serve the UI over HTTPS. |
-| `EE_WEB_PORT` | `8080` | Port for the web UI. |
+| `EE_WEB_PORT` | `8090` | Host port for the web UI. Pick another free port if 8090 is taken. |
 
 ## What Milestone 1 includes
 
