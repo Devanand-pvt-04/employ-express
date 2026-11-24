@@ -1,5 +1,5 @@
 # One command brings up EmployExpress:  docker compose up -d --build
-# Then open http://localhost:8080
+# Then open http://localhost:8090
 # Ollama runs on the host (not in Docker) so it can use the GPU.
 
 services:
@@ -25,8 +25,8 @@ services:
     depends_on:
       - api
     ports:
-      # Bound to localhost only. Change to "${EE_WEB_PORT:-8080}:80" to reach it from your LAN.
-      - "127.0.0.1:${EE_WEB_PORT:-8080}:80"
+      # Bound to localhost only. Change to "${EE_WEB_PORT:-8090}:80" to reach it from your LAN.
+      - "127.0.0.1:${EE_WEB_PORT:-8090}:80"
     restart: unless-stopped
 
   # A scheduler service (daily polling and digests) arrives in milestone 3.
