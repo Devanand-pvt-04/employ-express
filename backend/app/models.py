@@ -68,7 +68,7 @@ class Credential(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # imap / smtp / telegram / ollama
+    kind: Mapped[str] = mapped_column(String(20))  # imap / smtp / telegram / llm
     settings: Mapped[dict] = mapped_column(JSON, default=dict)  # non-secret fields
     secret_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
     last_test_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)

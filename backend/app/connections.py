@@ -1,4 +1,4 @@
-"""Connection tests for IMAP, SMTP, Telegram and Ollama (SET-3).
+"""Connection tests for IMAP, SMTP, Telegram and the hosted LLM (SET-3).
 
 Each tester takes the non-secret settings plus the decrypted secret and returns a
 CheckResult whose message says, in plain words, what to fix.
@@ -18,7 +18,7 @@ DEFAULTS: dict[str, dict] = {
     "imap": {"host": "imap.gmail.com", "port": 993, "username": ""},
     "smtp": {"host": "smtp.gmail.com", "port": 465, "username": "", "from_name": "EmployExpress"},
     "telegram": {"chat_id": ""},
-    "ollama": {"url": "", "model": ""},  # filled from instance settings when empty
+    "llm": {"base_url": "", "model": ""},  # filled from instance settings when empty
 }
 
 ALLOWED_FIELDS: dict[str, set[str]] = {k: set(v) for k, v in DEFAULTS.items()}
@@ -27,7 +27,7 @@ SECRET_LABEL = {
     "imap": "app password",
     "smtp": "app password",
     "telegram": "bot token",
-    "ollama": None,  # Ollama has no secret
+    "llm": "API key",
 }
 
 
@@ -276,45 +276,58 @@ def find_telegram_chat_id(
             client.close()
 
 
-# --- Ollama --------------------------------------------------------------------
+# --- Hosted LLM ----------------------------------------------------------------
 
 
-def test_ollama(settings: dict, timeout: float, client: httpx.Client | None = None) -> CheckResult:
-    url = (settings.get("url") or "").rstrip("/")
+def test_llm(
+    settings: dict, secret: str | None, timeout: float, client: httpx.Client | None = None
+) -> CheckResult:
+    """Check an OpenAI-compatible API (Groq, Gemini, OpenRouter...) accepts the key and
+    serves the chosen model, by listing its models. Costs no tokens."""
+    base = (settings.get("base_url") or "").rstrip("/")
     model = settings.get("model") or ""
-    if err := _missing({"URL": url, "model": model}):
+    if err := _missing({"API URL": base, "model": model, "API key": secret}):
         return err
     own = client is None
     client = client or httpx.Client(timeout=timeout)
     try:
         try:
-            resp = client.get(f"{url}/api/tags")
+            resp = client.get(f"{base}/models", headers={"Authorization": f"Bearer {secret}"})
         except httpx.HTTPError as exc:
-            hint = (
-                " Inside Docker, use http://host.docker.internal:11434."
-                if "localhost" in url or "127.0.0.1" in url
-                else ""
-            )
             return CheckResult(
                 ok=False,
-                message=f"Can't reach Ollama at {url}. Is it running (ollama serve)?{hint}",
+                message=f"Can't reach {base}. Check the API URL.",
                 detail=str(exc),
+            )
+        if resp.status_code in (401, 403):
+            return CheckResult(
+                ok=False,
+                message="The provider rejected the API key. Copy it again from its console.",
+                detail=resp.text[:300],
             )
         if resp.status_code != 200:
             return CheckResult(
                 ok=False,
-                message=f"{url} answered, but not like Ollama (HTTP {resp.status_code}).",
+                message=f"{base} answered with HTTP {resp.status_code}. Check the API URL; "
+                "it usually ends in /v1.",
                 detail=resp.text[:300],
             )
-        names = [m.get("name", "") for m in resp.json().get("models", [])]
-        wanted = model if ":" in model else f"{model}:latest"
-        if model in names or wanted in names:
-            return CheckResult(ok=True, message=f"Ollama is running and {model} is ready.")
-        have = ", ".join(names) if names else "none"
+        try:
+            ids = [m.get("id", "") for m in resp.json().get("data", [])]
+        except ValueError:
+            return CheckResult(
+                ok=False,
+                message=f"{base} didn't answer like an OpenAI-compatible API.",
+                detail=resp.text[:300],
+            )
+        # Gemini lists ids as "models/<name>".
+        if model in ids or f"models/{model}" in ids:
+            return CheckResult(ok=True, message=f"API key works and {model} is available.")
+        have = ", ".join(sorted(ids)[:20]) if ids else "none"
         return CheckResult(
             ok=False,
-            message=f"Ollama is running, but {model} isn't pulled. Run: ollama pull {model}",
-            detail=f"Models on this machine: {have}",
+            message=f"API key works, but {model} isn't offered. Pick a model from the list.",
+            detail=f"Models available: {have}",
         )
     finally:
         if own:

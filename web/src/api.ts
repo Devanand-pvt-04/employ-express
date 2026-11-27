@@ -78,7 +78,7 @@ export type SetupStep = {
   done: boolean
 }
 
-export type ConnectionKind = 'imap' | 'smtp' | 'telegram' | 'ollama'
+export type ConnectionKind = 'imap' | 'smtp' | 'telegram' | 'llm'
 
 export type Connection = {
   kind: ConnectionKind

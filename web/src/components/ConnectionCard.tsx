@@ -35,13 +35,16 @@ const CONFIG: Record<
     fields: [{ key: 'chat_id', label: 'Your chat ID', placeholder: 'Use Find my chat ID' }],
     secret: { label: 'Bot token', placeholder: '123456789:AA…' },
   },
-  ollama: {
-    title: 'Ollama (local LLM)',
-    blurb: 'Runs on your machine for parsing, scoring and tailoring.',
+  llm: {
+    title: 'AI model',
+    blurb:
+      'A hosted model for parsing, scoring and tailoring. Any OpenAI-compatible API works; Groq is free. ' +
+      'Leave the key empty to use the instance key, if your admin set one.',
     fields: [
-      { key: 'url', label: 'Ollama URL' },
-      { key: 'model', label: 'Model', placeholder: 'llama3.1:8b' },
+      { key: 'base_url', label: 'API URL', placeholder: 'https://api.groq.com/openai/v1' },
+      { key: 'model', label: 'Model', placeholder: 'openai/gpt-oss-20b' },
     ],
+    secret: { label: 'API key', placeholder: 'gsk_…' },
   },
 }
 

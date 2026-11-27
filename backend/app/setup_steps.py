@@ -119,25 +119,25 @@ STEPS: list[Step] = [
         auto="telegram",
     ),
     Step(
-        key="ollama_install",
+        key="llm_key",
         group="Connections",
-        title="Install Ollama and pull a model",
-        why="A local model does the parsing, scoring and tailoring for free on your GPU.",
+        title="Get a free Groq API key",
+        why="A hosted model does the parsing, scoring and tailoring. Groq's free plan covers a "
+        "few users and doesn't need a card.",
         how_to=[
-            "Install Ollama on the host machine (not inside Docker) so it can use the GPU.",
-            "Pull a 7B-8B instruct model, for example: ollama pull llama3.1:8b",
-            "Ollama listens on port 11434. From Docker, the URL is "
-            "http://host.docker.internal:11434",
+            "Sign in to the Groq console and open API Keys.",
+            "Create a key named EmployExpress and paste it into the AI model section below.",
+            "Any OpenAI-compatible provider works too: change the API URL and model to match.",
         ],
-        links=[{"label": "Download Ollama", "url": "https://ollama.com/download"}],
+        links=[{"label": "Groq API keys", "url": "https://console.groq.com/keys"}],
     ),
     Step(
-        key="ollama_test",
+        key="llm_test",
         group="Connections",
-        title="Test Ollama",
-        why="Checks the server answers and your chosen model is pulled.",
-        how_to=["Press Test in the Ollama section below."],
-        auto="ollama",
+        title="Test the AI model",
+        why="Checks the key works and your chosen model is available.",
+        how_to=["Press Test in the AI model section below."],
+        auto="llm",
     ),
     # --- Job sources -------------------------------------------------------------
     Step(

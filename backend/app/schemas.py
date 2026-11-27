@@ -160,7 +160,7 @@ class SetupStepUpdate(BaseModel):
 
 # --- connections -------------------------------------------------------------
 
-ConnectionKind = Literal["imap", "smtp", "telegram", "ollama"]
+ConnectionKind = Literal["imap", "smtp", "telegram", "llm"]
 
 
 class ConnectionIn(BaseModel):
