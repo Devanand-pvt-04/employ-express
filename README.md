@@ -1,70 +1,48 @@
 # EmployExpress
 
-A local-first job search copilot for a handful of people. It finds jobs that fit you, tailors your
+A job search copilot for a handful of people. It finds jobs that fit you, tailors your
 resume to them and tracks every application, while you keep the final click on every submit.
 
-It runs on one laptop with Docker, uses a local [Ollama](https://ollama.com) model for the AI
-work, and costs nothing per month to run. It never logs in to LinkedIn or Naukri and never
-submits an application for you.
+It runs on one free Oracle Cloud VM, uses a hosted AI model (Groq's free plan by default, or any
+OpenAI-compatible API), and costs nothing per month to run. Nothing runs on your laptop. It never
+logs in to LinkedIn or Naukri and never submits an application for you.
 
 > **Status: Milestone 1 (Foundation).** Accounts, Preferences, the Setup checklist and connection
 > tests work today. Job discovery, matching, tailoring and tracking arrive in later milestones
 > (see [Roadmap](#roadmap)).
 
-## Quick start
+## Deploy
 
-You need Docker (Docker Desktop on Windows or macOS) and Python 3 for the key script.
+Follow **[docs/deploy-oracle.md](docs/deploy-oracle.md)**. In short, on a fresh Oracle Cloud
+Ubuntu VM:
 
 ```bash
-git clone https://github.com/Devanand-pvt-04/employ-express.git
+git clone git@github.com:Devanand-pvt-04/employ-express.git
 cd employ-express
-cp .env.example .env
-python scripts/gen_keys.py >> .env     # adds a session secret and an encryption key
-docker compose up -d --build
+bash deploy/oracle-setup.sh          # Docker, firewall, .env with secrets, free HTTPS hostname
+sudo docker compose up -d --build
 ```
 
-Open <http://localhost:8090>, create your account, and follow the **Setup** screen.
+Open `https://<EE_DOMAIN>`, create your account, and follow the **Setup** screen.
 
-Keep `.env` safe. If you lose `EE_ENCRYPTION_KEY`, stored app passwords and bot tokens can't be
-decrypted and you'll need to enter them again.
+Keep a private copy of `.env`. If you lose `EE_ENCRYPTION_KEY`, stored app passwords, bot tokens
+and API keys can't be decrypted and you'll need to enter them again.
 
-### Ollama
+### What runs where
 
-Ollama runs on the host, not in Docker, so it can use your GPU.
-
-1. Install it from <https://ollama.com/download>.
-2. Pull a 7B to 8B instruct model. On an 8 GB GPU such as the RTX 4060, the default 4-bit builds
-   fit: `ollama pull llama3.1:8b` (or `qwen2.5:7b`).
-3. On the Setup screen, the Ollama URL is `http://host.docker.internal:11434`. Press **Test**.
-
-On **Linux**, Ollama listens on 127.0.0.1 only, which containers can't reach. Make it listen on
-all interfaces: `sudo systemctl edit ollama`, add
-
-```ini
-[Service]
-Environment="OLLAMA_HOST=0.0.0.0"
-```
-
-then `sudo systemctl restart ollama`. On Windows and macOS with Docker Desktop, no change is
-needed.
-
-### Day-to-day
-
-```bash
-docker compose up -d          # start
-docker compose down           # stop (data stays in ./data)
-git pull && docker compose up -d --build   # update; database migrations run on start
-```
-
-All data lives in `./data/employexpress.db` (SQLite). Back it up by copying that folder while the
-app is stopped.
+| Piece | Where | Cost |
+| --- | --- | --- |
+| API, web UI, worker, Caddy (HTTPS) | One Oracle Always Free Arm VM (2 OCPU, 12 GB) | $0 |
+| Database | SQLite file on the VM, snapshotted nightly | $0 |
+| Off-VM backups (optional) | Oracle Object Storage, 20 GB free | $0 |
+| AI model | Groq free plan (about 1,000 requests and 200K tokens a day per model) | $0 |
+| Digests | Your job Gmail (SMTP) and your own Telegram bot | $0 |
 
 ## Sharing with friends
 
-One instance holds up to 4 accounts, each with separate data. The UI is bound to `localhost` by
-default. To let others on your network use it, change the `web` port mapping in
-`docker-compose.yml` to `"${EE_WEB_PORT:-8090}:80"`. Once everyone has an account, set
-`EE_ALLOW_SIGNUP=false` in `.env`. Each friend can also run their own copy.
+One instance holds up to 4 accounts, each with separate data, at the same `https://` address.
+Once everyone has an account, set `EE_ALLOW_SIGNUP=false` in `.env`. Put a shared Groq key in
+`EE_LLM_API_KEY`, or let each person enter their own on the Setup screen.
 
 ## Configuration
 
@@ -79,22 +57,29 @@ the database. Nothing user-specific is hardcoded.
 | `EE_ENCRYPTION_KEY` | empty | Fernet key that encrypts app passwords and bot tokens at rest. |
 | `EE_MAX_USERS` | `4` | Accounts allowed on this instance. |
 | `EE_ALLOW_SIGNUP` | `true` | Turn off once everyone has an account. |
-| `EE_OLLAMA_URL` | `http://host.docker.internal:11434` in `.env.example` | Default Ollama URL; each user can override it. |
-| `EE_OLLAMA_MODEL` | `llama3.1:8b` | Default model; each user can override it. |
-| `EE_SECURE_COOKIES` | `false` | Set `true` if you serve the UI over HTTPS. |
-| `EE_WEB_PORT` | `8090` | Host port for the web UI. Pick another free port if 8090 is taken. |
+| `EE_DOMAIN` | empty | Public hostname Caddy serves and gets an HTTPS certificate for. |
+| `EE_LLM_BASE_URL` | `https://api.groq.com/openai/v1` | Default OpenAI-compatible API; each user can override it. |
+| `EE_LLM_MODEL` | `openai/gpt-oss-20b` | Default model; each user can override it. |
+| `EE_LLM_API_KEY` | empty | Optional key shared by users who haven't entered their own. |
+| `EE_SECURE_COOKIES` | `false` (`true` in `docker-compose.yml`) | Cookies only over HTTPS. |
+| `EE_TIMEZONE` | `Asia/Kolkata` | Timezone for scheduled jobs. |
+| `EE_BACKUP_HOUR` / `EE_BACKUP_KEEP` | `3` / `7` | When the nightly backup runs, and how many to keep on the VM. |
+| `EE_BACKUP_S3_*` | empty | Optional S3-compatible storage for off-VM backups. See the deploy guide. |
 
 ## What Milestone 1 includes
 
 | Spec ID | What you get |
 | --- | --- |
 | SET-1 | Email and password accounts, up to 4 per instance, data isolated per user |
-| SET-2 | Setup checklist: job Gmail, 2-Step Verification, app password, alert forwarding, Telegram bot, Ollama, Naukri, LinkedIn alerts, Wellfound, Instahyre, Cutshort, Work at a Startup. Each step has a how-to and can be ticked off |
-| SET-3 | Connection tests for IMAP, SMTP (optionally sends you a test email), Telegram (finds your chat ID and sends a test message) and Ollama (checks the model is pulled), with plain-language errors. A passing test ticks its checklist step |
-| SET-4 | App passwords and bot tokens encrypted at rest with `EE_ENCRYPTION_KEY`; never sent back to the browser |
+| SET-2 | Setup checklist: job Gmail, 2-Step Verification, app password, alert forwarding, Telegram bot, AI model key, Naukri, LinkedIn alerts, Wellfound, Instahyre, Cutshort, Work at a Startup. Each step has a how-to and can be ticked off |
+| SET-3 | Connection tests for IMAP, SMTP (optionally sends you a test email), Telegram (finds your chat ID and sends a test message) and the AI model (checks the key and that the model is offered), with plain-language errors. A passing test ticks its checklist step |
+| SET-4 | App passwords, bot tokens and API keys encrypted at rest with `EE_ENCRYPTION_KEY`; never sent back to the browser |
 | PREF-1 to PREF-4 | Preferences screen for roles with synonyms, stacks, experience band, locations, work modes, notice period, CTC, include and exclude keywords, excluded companies, fit threshold, digest size, time, timezone and channels |
 
 ## Development
+
+You can develop in a cloud dev environment (GitHub Codespaces, or a Claude Code cloud session);
+nothing needs to run on your own machine.
 
 Backend (Python 3.11+):
 
@@ -130,7 +115,9 @@ backend/
     models.py         SQLAlchemy tables
     schemas.py        request and response models
     security.py       passwords, session cookies, secret encryption
-    connections.py    IMAP, SMTP, Telegram and Ollama testers
+    connections.py    IMAP, SMTP, Telegram and AI model testers
+    worker.py         scheduled jobs (nightly backup; polling and digests later)
+    backup.py         SQLite snapshot and optional upload to object storage
     setup_steps.py    the setup checklist content
     routers/          auth, preferences, setup
   migrations/         Alembic migrations
@@ -138,12 +125,14 @@ backend/
 web/
   src/pages/          Login, Setup, Preferences
   src/components/     TagInput, ConnectionCard
-docker-compose.yml    api + web (nginx); Ollama stays on the host
+deploy/               Caddyfile and the Oracle VM setup script
+docs/deploy-oracle.md step-by-step cloud deploy
+docker-compose.yml    api + worker + web (nginx) + caddy (HTTPS)
 ```
 
 ## Roadmap
 
-1. **Foundation** (this): accounts, Preferences, Setup checklist, connection tests.
+1. **Foundation** (this): accounts, Preferences, Setup checklist, connection tests, cloud deploy.
 2. **Profile**: resume import, fact bank editor, master resume PDF, Claude prompt pack.
 3. **Discovery**: ATS adapters, alert email parsers, dedupe, company watch list.
 4. **Matching and digest**: JD parsing, fit score with reasons, jobs inbox, email and Telegram
@@ -155,4 +144,5 @@ docker-compose.yml    api + web (nginx); Ollama stays on the host
 
 - Human on submit: no unattended submissions, and no logins to LinkedIn or Naukri.
 - Truth only: generated text must trace back to your own facts.
-- Your data stays on your machine. No telemetry.
+- Your data stays on your own VM and goes only to the AI provider you choose. No telemetry.
+  Prefer providers that don't train on API data; Gemini's free tier does.

@@ -31,9 +31,9 @@ def test_checklist_covers_spec_sources():
 
 def test_connection_defaults(authed):
     conns = {c["kind"]: c for c in authed.get("/api/setup/connections").json()}
-    assert set(conns) == {"imap", "smtp", "telegram", "ollama"}
+    assert set(conns) == {"imap", "smtp", "telegram", "llm"}
     assert conns["imap"]["settings"]["host"] == "imap.gmail.com"
-    assert conns["ollama"]["settings"]["url"]
+    assert conns["llm"]["settings"]["base_url"].startswith("https://")
     assert conns["imap"]["has_secret"] is False
 
 
@@ -59,7 +59,7 @@ def test_secret_is_encrypted_at_rest_and_never_returned(authed, db_session_facto
 def test_unknown_fields_rejected(authed):
     r = authed.put("/api/setup/connections/imap", json={"settings": {"evil": "x"}})
     assert r.status_code == 422
-    r = authed.put("/api/setup/connections/ollama", json={"secret": "x"})
+    r = authed.put("/api/setup/connections/llm", json={"settings": {"url": "x"}})
     assert r.status_code == 422
 
 
@@ -93,13 +93,29 @@ def test_passing_test_ticks_auto_step(authed, monkeypatch):
 
 def test_failed_test_does_not_tick(authed, monkeypatch):
     monkeypatch.setattr(
-        "app.connections.test_ollama",
-        lambda conf, timeout: CheckResult(ok=False, message="Can't reach Ollama"),
+        "app.connections.test_llm",
+        lambda conf, key, timeout: CheckResult(ok=False, message="Can't reach the API"),
     )
-    r = authed.post("/api/setup/connections/ollama/test")
-    assert r.json() == {"ok": False, "message": "Can't reach Ollama", "detail": None}
+    r = authed.post("/api/setup/connections/llm/test")
+    assert r.json() == {"ok": False, "message": "Can't reach the API", "detail": None}
     steps = {s["key"]: s for s in authed.get("/api/setup/steps").json()}
-    assert steps["ollama_test"]["done"] is False
+    assert steps["llm_test"]["done"] is False
+
+
+def test_llm_falls_back_to_instance_key(authed, settings, monkeypatch):
+    seen = {}
+
+    def fake(conf, key, timeout):
+        seen["key"] = key
+        return CheckResult(ok=True, message="ok")
+
+    monkeypatch.setattr("app.connections.test_llm", fake)
+    settings.llm_api_key = "shared"
+    authed.post("/api/setup/connections/llm/test")
+    assert seen["key"] == "shared"
+    authed.put("/api/setup/connections/llm", json={"secret": "mine"})
+    authed.post("/api/setup/connections/llm/test")
+    assert seen["key"] == "mine"
 
 
 def test_connections_isolated_per_user(client):

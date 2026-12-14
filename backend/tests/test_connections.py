@@ -13,36 +13,61 @@ def mock_client(handler):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-# --- Ollama ---
+# --- Hosted LLM ---
+
+GROQ = "https://api.groq.com/openai/v1"
 
 
-def test_ollama_ok_with_implicit_latest():
-    client = mock_client(
-        lambda req: httpx.Response(200, json={"models": [{"name": "qwen2.5:latest"}]})
+def test_llm_ok_sends_bearer_key():
+    seen = {}
+
+    def handler(req):
+        seen["auth"] = req.headers.get("authorization")
+        seen["url"] = str(req.url)
+        return httpx.Response(200, json={"data": [{"id": "openai/gpt-oss-20b"}]})
+
+    r = connections.test_llm(
+        {"base_url": GROQ + "/", "model": "openai/gpt-oss-20b"}, "k", 1, mock_client(handler)
     )
-    r = connections.test_ollama({"url": "http://h:11434/", "model": "qwen2.5"}, 1, client)
+    assert r.ok
+    assert seen == {"auth": "Bearer k", "url": GROQ + "/models"}
+
+
+def test_llm_accepts_gemini_model_prefix():
+    client = mock_client(
+        lambda req: httpx.Response(200, json={"data": [{"id": "models/gemini-2.5-flash"}]})
+    )
+    r = connections.test_llm(
+        {"base_url": "https://g/v1", "model": "gemini-2.5-flash"}, "k", 1, client
+    )
     assert r.ok
 
 
-def test_ollama_model_missing_tells_pull_command():
-    client = mock_client(lambda req: httpx.Response(200, json={"models": [{"name": "x:1b"}]}))
-    r = connections.test_ollama({"url": "http://h:11434", "model": "llama3.1:8b"}, 1, client)
-    assert not r.ok and "ollama pull llama3.1:8b" in r.message
+def test_llm_model_missing_lists_models():
+    client = mock_client(lambda req: httpx.Response(200, json={"data": [{"id": "x"}]}))
+    r = connections.test_llm({"base_url": GROQ, "model": "y"}, "k", 1, client)
+    assert not r.ok and "isn't offered" in r.message and "x" in r.detail
 
 
-def test_ollama_unreachable_hints_docker_host():
+def test_llm_bad_key():
+    client = mock_client(lambda req: httpx.Response(401, json={"error": "invalid"}))
+    r = connections.test_llm({"base_url": GROQ, "model": "m"}, "bad", 1, client)
+    assert not r.ok and "rejected the API key" in r.message
+
+
+def test_llm_unreachable():
     def boom(req):
         raise httpx.ConnectError("refused")
 
-    r = connections.test_ollama(
-        {"url": "http://localhost:11434", "model": "m"}, 1, mock_client(boom)
+    r = connections.test_llm(
+        {"base_url": "https://nope/v1", "model": "m"}, "k", 1, mock_client(boom)
     )
-    assert not r.ok and "host.docker.internal" in r.message
+    assert not r.ok and "Check the API URL" in r.message
 
 
-def test_ollama_requires_fields():
-    r = connections.test_ollama({"url": "", "model": ""}, 1)
-    assert not r.ok and "URL" in r.message
+def test_llm_requires_key():
+    r = connections.test_llm({"base_url": GROQ, "model": "m"}, None, 1)
+    assert not r.ok and "API key" in r.message
 
 
 # --- Telegram ---

@@ -27,9 +27,25 @@ class Settings(BaseSettings):
     max_users: int = 4
     allow_signup: bool = True
 
-    # Default Ollama endpoint; each user can override it on the Setup screen.
-    ollama_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.1:8b"
+    # Hosted LLM, any OpenAI-compatible API. Defaults to Groq's free tier.
+    # Each user can override all three on the Setup screen. A key set here is
+    # shared by users who haven't entered their own.
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+    llm_model: str = "openai/gpt-oss-20b"
+    llm_api_key: str = ""
+
+    # Timezone for scheduled jobs (backups now, digests later).
+    timezone: str = "Asia/Kolkata"
+
+    # Nightly backup: local hour to run, snapshots to keep on disk, and optional
+    # S3-compatible storage (e.g. Oracle Object Storage) to copy them to.
+    backup_hour: int = 3
+    backup_keep: int = 7
+    backup_s3_endpoint: str = ""
+    backup_s3_region: str = ""
+    backup_s3_bucket: str = ""
+    backup_s3_access_key: str = ""
+    backup_s3_secret_key: str = ""
 
     # Network timeout for connection tests, in seconds.
     connection_timeout: float = 10.0

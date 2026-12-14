@@ -65,9 +65,9 @@ def update_step(
 
 def _defaults(kind: str, settings: Settings) -> dict:
     d = dict(connections.DEFAULTS[kind])
-    if kind == "ollama":
-        d["url"] = settings.ollama_url
-        d["model"] = settings.ollama_model
+    if kind == "llm":
+        d["base_url"] = settings.llm_base_url
+        d["model"] = settings.llm_model
     return d
 
 
@@ -136,6 +136,11 @@ def _secret(cred: Credential | None, settings: Settings) -> str | None:
     return decrypt_secret(cred.secret_encrypted, settings)
 
 
+def _llm_key(cred: Credential | None, settings: Settings) -> str | None:
+    """The user's own API key, else the instance-wide one."""
+    return _secret(cred, settings) or settings.llm_api_key or None
+
+
 @router.post("/connections/{kind}/test", response_model=CheckResult)
 async def test_connection(
     kind: ConnectionKind,
@@ -160,7 +165,8 @@ async def test_connection(
     elif kind == "telegram":
         result = await run_in_threadpool(connections.test_telegram, conf, secret, timeout)
     else:
-        result = await run_in_threadpool(connections.test_ollama, conf, timeout)
+        key = _llm_key(cred, settings)
+        result = await run_in_threadpool(connections.test_llm, conf, key, timeout)
 
     if cred is None:
         cred = Credential(user_id=user.id, kind=kind, settings={})
