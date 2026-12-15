@@ -19,7 +19,7 @@ Follow **[docs/deploy-serverless.md](docs/deploy-serverless.md)**. In short:
 1. Create a free Turso database and copy its URL and token.
 2. In Google Cloud Shell: `git clone` this repo, then `bash deploy/cloudrun-deploy.sh`. It deploys
    the API to Cloud Run (Mumbai) and schedules the nightly backup.
-3. Connect the repo to Cloudflare Pages (root `web`, build `npm run build`, output `dist`) and set
+3. Connect the repo to Cloudflare **Pages**, not Workers (root `web`, build `npm run build`, output `dist`), and set
    `API_ORIGIN` to the Cloud Run address.
 
 Open `https://<project>.pages.dev`, create your account, and follow the **Setup** screen.

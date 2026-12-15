@@ -74,23 +74,48 @@ It prints the API's address, like `https://employexpress-api-xxxxx-el.a.run.app`
 
 ## 4. Put the web UI on Cloudflare Pages
 
+Cloudflare's **Create** button now starts a *Worker* by default. That is the wrong product here:
+a Worker built from this repo has no `*.pages.dev` address ("No URLs enabled") and doesn't run
+the `/api` forwarder. Make sure you end up on the **Pages** flow.
+
 1. Sign up at <https://dash.cloudflare.com> (free plan).
-2. **Workers & Pages > Create > Pages > Connect to Git**, authorise GitHub for the
-   `employ-express` repo, and pick it.
-3. Build settings:
+2. Go to **Workers & Pages** and select **Create application**.
+3. **Don't** pick a repository on the Workers screen. At the bottom of the page, select the
+   **Looking to deploy Pages? Get started** link (it may read **Continue to Pages**).
+4. Select **Import an existing Git repository**, choose **GitHub**, authorise Cloudflare for the
+   `employ-express` repo, pick it, and select **Begin setup**.
+5. Fill in **Set up builds and deployments** exactly like this:
 
    | Setting | Value |
    | --- | --- |
+   | Project name | `employexpress` (becomes `https://employexpress.pages.dev`) |
    | Production branch | `main` |
    | Framework preset | None |
    | Build command | `npm run build` |
    | Build output directory | `dist` |
-   | Root directory | `web` |
+   | **Root directory (advanced)** > Path | `web` |
 
-4. Under **Environment variables**, add `API_ORIGIN` = the Cloud Run address from step 3 (no
-   trailing slash) and `NODE_VERSION` = `22`.
-5. **Save and Deploy**. When it finishes, open `https://<project>.pages.dev`, create your account
-   and follow the **Setup** screen.
+   The root directory matters: the UI lives in `web/`. Without it, the build fails with
+   `npm error enoent Could not read package.json: ... /opt/buildhome/repo/package.json`.
+
+6. Under **Environment variables (advanced)**, add:
+
+   | Variable | Value |
+   | --- | --- |
+   | `API_ORIGIN` | the Cloud Run address from step 3, with no trailing slash |
+   | `NODE_VERSION` | `22` |
+
+7. Select **Save and Deploy**. When it finishes, open `https://<project>.pages.dev`, create your
+   account and follow the **Setup** screen.
+
+To check it's wired up, open `https://<project>.pages.dev/api/health`. It should show
+`{"status":"ok"}` from Cloud Run. If it says `API_ORIGIN is not set`, add the variable under the
+Pages project's **Settings > Variables and Secrets**, then retry the latest deployment from
+**Deployments**.
+
+**If you already made a Worker by mistake:** open it, go to **Settings**, select **Delete**, and
+start again from step 2. Fixing the root directory on the Worker isn't enough, because the
+Worker still has no Pages address and doesn't run the forwarder.
 
 Every push to `main` redeploys the UI automatically. If you change `API_ORIGIN` later, redeploy
 from the Pages dashboard so the change takes effect.
