@@ -1,33 +1,51 @@
 import gzip
-import sqlite3
-from datetime import UTC, datetime
+import json
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app import backup
 from app.config import Settings
-from app.worker import next_run
+from app.db import make_engine
+from app.models import Preference, User
 
 
-def test_snapshot_is_readable_and_pruned(tmp_path):
-    db = tmp_path / "employexpress.db"
-    with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE t (x)")
-        conn.execute("INSERT INTO t VALUES (42)")
-    settings = Settings(database_url=f"sqlite:///{db}", backup_keep=2)
-    for day in (1, 2, 3):
-        path = backup.snapshot(settings, datetime(2026, 11, day, tzinfo=UTC))
-    kept = sorted(p.name for p in (tmp_path / "backups").iterdir())
-    assert kept == ["employexpress-20261102T000000Z.db.gz", "employexpress-20261103T000000Z.db.gz"]
-    restored = tmp_path / "restored.db"
-    restored.write_bytes(gzip.decompress(path.read_bytes()))
-    with sqlite3.connect(restored) as conn:
-        assert conn.execute("SELECT x FROM t").fetchone() == (42,)
+def migrated_engine(path, driver="sqlite"):
+    url = f"{driver}:///{path}"
+    cfg = Config("alembic.ini")
+    cfg.attributes["engine"] = engine = make_engine(url)
+    command.upgrade(cfg, "head")
+    return engine
 
 
-def test_upload_skipped_without_storage(tmp_path):
-    assert backup.upload(tmp_path / "x.gz", Settings()) is False
+@pytest.mark.parametrize("driver", ["sqlite", "sqlite+libsql"])
+def test_dump_restores_into_empty_database(tmp_path, driver):
+    src = migrated_engine(tmp_path / "src.db", driver)
+    with Session(src) as db:
+        user = User(email="deva@example.com", password_hash="x")
+        user.preference = Preference(stacks=["Python", "React"], exp_min=0.5)
+        db.add(user)
+        db.commit()
+
+    path = backup.dump(src, tmp_path / "b.json.gz")
+    doc = json.loads(gzip.decompress(path.read_bytes()))
+    assert doc["tables"]["users"][0]["email"] == "deva@example.com"
+
+    dst = migrated_engine(tmp_path / "dst.db", driver)
+    assert backup.restore(dst, path) == 2
+    with Session(dst) as db:
+        user = db.scalar(select(User))
+        assert user.email == "deva@example.com"
+        assert user.preference.stacks == ["Python", "React"]
+        assert user.created_at is not None
+
+    with pytest.raises(ValueError, match="already has users"):
+        backup.restore(dst, path)
 
 
-def test_next_run_rolls_to_tomorrow():
-    now = datetime(2026, 11, 27, 4, 0, tzinfo=UTC)
-    assert next_run(now, 3) == datetime(2026, 11, 28, 3, 0, tzinfo=UTC)
-    assert next_run(now, 5) == datetime(2026, 11, 27, 5, 0, tzinfo=UTC)
+def test_backup_skipped_without_storage():
+    assert backup.run(Settings())["status"] == "skipped"
+    assert backup.upload(None, Settings()) is False

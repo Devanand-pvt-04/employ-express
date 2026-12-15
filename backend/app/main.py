@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config import get_settings
-from app.routers import auth, preferences, setup
+from app.routers import auth, jobs, preferences, setup
 
 log = logging.getLogger("employexpress")
 
@@ -16,6 +16,8 @@ async def lifespan(_app: FastAPI):
         log.warning("EE_SESSION_SECRET is the dev default. Set it in .env before real use.")
     if not settings.encryption_key:
         log.warning("EE_ENCRYPTION_KEY is not set; saving app passwords and tokens will fail.")
+    if not settings.cron_secret:
+        log.warning("EE_CRON_SECRET is not set; scheduled jobs (backups) will be refused.")
     yield
 
 
@@ -23,6 +25,7 @@ app = FastAPI(title="EmployExpress", version="0.1.0", lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(preferences.router)
 app.include_router(setup.router)
+app.include_router(jobs.router)
 
 
 @app.get("/api/health")

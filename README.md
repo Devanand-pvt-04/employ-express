@@ -3,8 +3,9 @@
 A job search copilot for a handful of people. It finds jobs that fit you, tailors your
 resume to them and tracks every application, while you keep the final click on every submit.
 
-It runs on one free Oracle Cloud VM, uses a hosted AI model (Groq's free plan by default, or any
-OpenAI-compatible API), and costs nothing per month to run. Nothing runs on your laptop. It never
+It runs serverless on free tiers (Google Cloud Run, Turso and Cloudflare Pages), uses a hosted AI
+model (Groq's free plan by default, or any OpenAI-compatible API), and costs nothing per month to
+run. There is no server to look after, and nothing runs on your laptop. It never
 logs in to LinkedIn or Naukri and never submits an application for you.
 
 > **Status: Milestone 1 (Foundation).** Accounts, Preferences, the Setup checklist and connection
@@ -13,40 +14,41 @@ logs in to LinkedIn or Naukri and never submits an application for you.
 
 ## Deploy
 
-Follow **[docs/deploy-oracle.md](docs/deploy-oracle.md)**. In short, on a fresh Oracle Cloud
-Ubuntu VM:
+Follow **[docs/deploy-serverless.md](docs/deploy-serverless.md)**. In short:
 
-```bash
-git clone git@github.com:Devanand-pvt-04/employ-express.git
-cd employ-express
-bash deploy/oracle-setup.sh          # Docker, firewall, .env with secrets, free HTTPS hostname
-sudo docker compose up -d --build
-```
+1. Create a free Turso database and copy its URL and token.
+2. In Google Cloud Shell: `git clone` this repo, then `bash deploy/cloudrun-deploy.sh`. It deploys
+   the API to Cloud Run (Mumbai) and schedules the nightly backup.
+3. Connect the repo to Cloudflare Pages (root `web`, build `npm run build`, output `dist`) and set
+   `API_ORIGIN` to the Cloud Run address.
 
-Open `https://<EE_DOMAIN>`, create your account, and follow the **Setup** screen.
+Open `https://<project>.pages.dev`, create your account, and follow the **Setup** screen.
 
-Keep a private copy of `.env`. If you lose `EE_ENCRYPTION_KEY`, stored app passwords, bot tokens
-and API keys can't be decrypted and you'll need to enter them again.
+Keep a private copy of `.env.cloud`. If you lose `EE_ENCRYPTION_KEY`, stored app passwords, bot
+tokens and API keys can't be decrypted and you'll need to enter them again.
 
 ### What runs where
 
 | Piece | Where | Cost |
 | --- | --- | --- |
-| API, web UI, worker, Caddy (HTTPS) | One Oracle Always Free Arm VM (2 OCPU, 12 GB) | $0 |
-| Database | SQLite file on the VM, snapshotted nightly | $0 |
-| Off-VM backups (optional) | Oracle Object Storage, 20 GB free | $0 |
+| API | Google Cloud Run, Mumbai, scales to zero | $0 (free tier) |
+| Scheduled jobs (backup now; polling and digests later) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (3 free jobs) |
+| Database | Turso (hosted SQLite), 5 GB free | $0 |
+| Web UI | Cloudflare Pages, which also forwards `/api` to Cloud Run | $0 |
+| Nightly backups | Cloudflare R2, 10 GB free | $0 |
 | AI model | Groq free plan (about 1,000 requests and 200K tokens a day per model) | $0 |
 | Digests | Your job Gmail (SMTP) and your own Telegram bot | $0 |
 
 ## Sharing with friends
 
 One instance holds up to 4 accounts, each with separate data, at the same `https://` address.
-Once everyone has an account, set `EE_ALLOW_SIGNUP=false` in `.env`. Put a shared Groq key in
+Once everyone has an account, set `EE_ALLOW_SIGNUP=false` in `.env.cloud` and redeploy. Put a shared Groq key in
 `EE_LLM_API_KEY`, or let each person enter their own on the Setup screen.
 
 ## Configuration
 
-Instance settings live in `.env` (all prefixed `EE_`). Everything about *your* search (roles,
+Instance settings live in `.env.cloud` for the cloud, or `.env` when running it yourself (all
+prefixed `EE_`). Everything about *your* search (roles,
 synonyms, tech stacks, experience, locations, work mode, CTC, keywords, excluded companies,
 thresholds, digest time and channels) is set per user on the **Preferences** screen and stored in
 the database. Nothing user-specific is hardcoded.
@@ -57,14 +59,15 @@ the database. Nothing user-specific is hardcoded.
 | `EE_ENCRYPTION_KEY` | empty | Fernet key that encrypts app passwords and bot tokens at rest. |
 | `EE_MAX_USERS` | `4` | Accounts allowed on this instance. |
 | `EE_ALLOW_SIGNUP` | `true` | Turn off once everyone has an account. |
-| `EE_DOMAIN` | empty | Public hostname Caddy serves and gets an HTTPS certificate for. |
+| `EE_DATABASE_URL` | local SQLite file | `libsql://...` URL of the Turso database in the cloud. |
+| `EE_DATABASE_AUTH_TOKEN` | empty | Turso database token. |
 | `EE_LLM_BASE_URL` | `https://api.groq.com/openai/v1` | Default OpenAI-compatible API; each user can override it. |
 | `EE_LLM_MODEL` | `openai/gpt-oss-20b` | Default model; each user can override it. |
 | `EE_LLM_API_KEY` | empty | Optional key shared by users who haven't entered their own. |
-| `EE_SECURE_COOKIES` | `false` (`true` in `docker-compose.yml`) | Cookies only over HTTPS. |
+| `EE_SECURE_COOKIES` | `false` (`true` in the cloud) | Cookies only over HTTPS. |
 | `EE_TIMEZONE` | `Asia/Kolkata` | Timezone for scheduled jobs. |
-| `EE_BACKUP_HOUR` / `EE_BACKUP_KEEP` | `3` / `7` | When the nightly backup runs, and how many to keep on the VM. |
-| `EE_BACKUP_S3_*` | empty | Optional S3-compatible storage for off-VM backups. See the deploy guide. |
+| `EE_CRON_SECRET` | empty | Shared secret Cloud Scheduler sends to run scheduled jobs. |
+| `EE_BACKUP_S3_*` | empty | S3-compatible storage (Cloudflare R2) for nightly backups. See the deploy guide. |
 
 ## What Milestone 1 includes
 
@@ -116,18 +119,20 @@ backend/
     schemas.py        request and response models
     security.py       passwords, session cookies, secret encryption
     connections.py    IMAP, SMTP, Telegram and AI model testers
-    worker.py         scheduled jobs (nightly backup; polling and digests later)
-    backup.py         SQLite snapshot and optional upload to object storage
+    jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup; digests later)
+    backup.py         database dump and restore, upload to object storage
+    libsql_dialect.py SQLAlchemy driver for Turso
     setup_steps.py    the setup checklist content
-    routers/          auth, preferences, setup
+    routers/          auth, preferences, setup, jobs
   migrations/         Alembic migrations
   tests/
 web/
   src/pages/          Login, Setup, Preferences
   src/components/     TagInput, ConnectionCard
-deploy/               Caddyfile and the Oracle VM setup script
-docs/deploy-oracle.md step-by-step cloud deploy
-docker-compose.yml    api + worker + web (nginx) + caddy (HTTPS)
+  functions/api/      Cloudflare Pages Function that forwards /api to Cloud Run
+deploy/               cloudrun-deploy.sh, run from Google Cloud Shell
+docs/deploy-serverless.md  step-by-step cloud deploy
+docker-compose.yml    optional local run: api + web (nginx) on a SQLite file
 ```
 
 ## Roadmap
@@ -144,5 +149,5 @@ docker-compose.yml    api + worker + web (nginx) + caddy (HTTPS)
 
 - Human on submit: no unattended submissions, and no logins to LinkedIn or Naukri.
 - Truth only: generated text must trace back to your own facts.
-- Your data stays on your own VM and goes only to the AI provider you choose. No telemetry.
+- Your data stays in your own cloud accounts and goes only to the AI provider you choose. No telemetry.
   Prefer providers that don't train on API data; Gemini's free tier does.

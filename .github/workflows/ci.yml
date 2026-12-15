@@ -20,9 +20,17 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -q
+      - name: Tests through the Turso (libsql) driver
+        env:
+          EE_TEST_LIBSQL: "1"
+        run: pytest -q
       - name: Migrations match models
         env:
           EE_DATABASE_URL: sqlite:///./ci.db
+        run: alembic upgrade head && alembic check
+      - name: Migrations run through the Turso (libsql) driver
+        env:
+          EE_DATABASE_URL: sqlite+libsql:///./ci-libsql.db
         run: alembic upgrade head && alembic check
 
   web:
