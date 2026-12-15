@@ -58,6 +58,9 @@ The first run asks for the Turso URL and token (and, optionally, a Groq key to s
 everyone), then:
 
 - writes `.env.cloud` with fresh `EE_SESSION_SECRET`, `EE_ENCRYPTION_KEY` and `EE_CRON_SECRET`,
+- gives the project's build service account the **Cloud Run Builder** role, which new Google
+  Cloud projects don't grant by default (without it the build fails with `PERMISSION_DENIED ...
+  default service account is missing required IAM permissions`),
 - builds the backend container and deploys it to Cloud Run as `employexpress-api` (at most one
   instance, 512 MB, scales to zero),
 - keeps only the two newest container images so storage stays free,

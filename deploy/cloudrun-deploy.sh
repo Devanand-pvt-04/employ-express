@@ -51,6 +51,26 @@ fi
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
   artifactregistry.googleapis.com cloudscheduler.googleapis.com --quiet
 
+# New projects build with the default compute service account, which no longer gets build
+# permissions automatically. Grant it the Cloud Run Builder role once (it can read the uploaded
+# source, write logs and push the image).
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format 'value(projectNumber)')"
+BUILD_SA="$(gcloud builds get-default-service-account --format 'value(serviceAccountEmail)' \
+  2>/dev/null || true)"
+BUILD_SA="${BUILD_SA##*/}"
+[ -n "$BUILD_SA" ] || BUILD_SA="$PROJECT_NUMBER-compute@developer.gserviceaccount.com"
+has_role="$(gcloud projects get-iam-policy "$PROJECT" --flatten 'bindings[].members' \
+  --filter "bindings.role=roles/run.builder AND bindings.members=serviceAccount:$BUILD_SA" \
+  --format 'value(bindings.role)')"
+if [ -z "$has_role" ]; then
+  echo "Granting Cloud Run Builder to the build service account $BUILD_SA"
+  gcloud projects add-iam-policy-binding "$PROJECT" \
+    --member "serviceAccount:$BUILD_SA" --role roles/run.builder \
+    --condition None --quiet >/dev/null
+  echo "Waiting a minute for the new permission to take effect..."
+  sleep 60
+fi
+
 # Cloud Run takes env vars as YAML; skip comments and empty values.
 yaml="$(mktemp)"
 policy="$(mktemp)"
