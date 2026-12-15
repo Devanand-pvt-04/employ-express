@@ -1,5 +1,0 @@
-# Caddy gets and renews a free HTTPS certificate for EE_DOMAIN automatically.
-{$EE_DOMAIN} {
-	encode gzip
-	reverse_proxy web:80
-}

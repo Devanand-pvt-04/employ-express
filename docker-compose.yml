@@ -1,57 +1,17 @@
-# EmployExpress on one cloud VM (see docs/deploy-oracle.md):  docker compose up -d --build
-# Then open https://$EE_DOMAIN
+# Optional: try the whole app in Docker with a local SQLite file. Production runs serverless
+# (Cloud Run + Turso + Cloudflare Pages); see docs/deploy-serverless.md.
+#   docker compose up --build   then open http://localhost:8090
 
 services:
   api:
     build: ./backend
     env_file: .env
-    environment:
-      EE_DATABASE_URL: sqlite:////data/employexpress.db
-      EE_SECURE_COOKIES: "true"
     volumes:
       - ./data:/data
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-
-  # Scheduled jobs: nightly backup now, job polling and daily digests in later milestones.
-  worker:
-    build: ./backend
-    command: ["python", "-m", "app.worker"]
-    env_file: .env
-    environment:
-      EE_DATABASE_URL: sqlite:////data/employexpress.db
-    volumes:
-      - ./data:/data
-    depends_on:
-      api:
-        condition: service_healthy  # the api applies migrations first
-    restart: unless-stopped
 
   web:
     build: ./web
     depends_on:
       - api
-    restart: unless-stopped
-
-  # The only service open to the internet: HTTPS on 443, redirect on 80.
-  caddy:
-    image: caddy:2.8-alpine
-    env_file: .env
     ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - web
-    restart: unless-stopped
-
-volumes:
-  caddy_data:
-  caddy_config:
+      - "127.0.0.1:${EE_WEB_PORT:-8090}:80"

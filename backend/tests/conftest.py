@@ -13,15 +13,19 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
-from app.db import Base, get_db  # noqa: E402
+from app.db import Base, get_db, make_engine  # noqa: E402
 from app.main import app  # noqa: E402
 
 
 @pytest.fixture
-def db_session_factory():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+def db_session_factory(tmp_path):
+    if os.environ.get("EE_TEST_LIBSQL"):
+        # CI runs the suite a second time through the Turso (libsql) driver.
+        engine = make_engine(f"sqlite+libsql:///{tmp_path / 'test.db'}")
+    else:
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
     Base.metadata.create_all(engine)
     yield sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     engine.dispose()

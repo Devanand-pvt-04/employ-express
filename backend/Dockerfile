@@ -10,9 +10,10 @@ RUN pip install .
 COPY alembic.ini ./
 COPY migrations ./migrations
 
+# On Cloud Run, EE_DATABASE_URL points at Turso and PORT is set for us. Locally (docker compose)
+# this SQLite file and port 8000 are used.
 ENV EE_DATABASE_URL=sqlite:////data/employexpress.db
-VOLUME /data
 EXPOSE 8000
 
-# Apply database migrations, then start the API.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Apply database migrations (a no-op when up to date), then start the API.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

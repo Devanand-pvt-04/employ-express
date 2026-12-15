@@ -12,7 +12,10 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="EE_", env_file=".env", extra="ignore")
 
+    # A local SQLite file for development, or the libsql://... URL of a Turso database in the
+    # cloud (with its token in database_auth_token).
     database_url: str = "sqlite:///./data/employexpress.db"
+    database_auth_token: str = ""
 
     # Signs session cookies. Must be set to a long random value outside dev.
     session_secret: str = "dev-only-change-me"
@@ -37,10 +40,12 @@ class Settings(BaseSettings):
     # Timezone for scheduled jobs (backups now, digests later).
     timezone: str = "Asia/Kolkata"
 
-    # Nightly backup: local hour to run, snapshots to keep on disk, and optional
-    # S3-compatible storage (e.g. Oracle Object Storage) to copy them to.
-    backup_hour: int = 3
-    backup_keep: int = 7
+    # Shared secret that Cloud Scheduler sends to POST /api/jobs/<name>. Scheduled jobs are
+    # refused while it is empty.
+    cron_secret: str = ""
+
+    # Nightly backup: S3-compatible storage (e.g. Cloudflare R2's free 10 GB) to upload to.
+    # Without it, the backup job is skipped.
     backup_s3_endpoint: str = ""
     backup_s3_region: str = ""
     backup_s3_bucket: str = ""
