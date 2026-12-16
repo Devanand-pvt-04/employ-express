@@ -211,9 +211,26 @@ export type JobItem = {
   status: MatchStatus
   via: string
   sources: JobSource[]
+  score: number | null
+  score_source: 'ai' | 'keywords' | null
+  filtered: boolean
+  reasons: Reason[]
 }
 
-export type JobDetail = JobItem & { jd_text: string }
+export type Reason = { good: boolean; text: string; kind?: string; filter?: boolean }
+
+export type ParsedJD = {
+  required_skills: string[]
+  nice_to_have_skills: string[]
+  years_min: number | null
+  years_max: number | null
+  location: string
+  work_mode: string
+  salary: { min: number | null; max: number | null; currency: string; period: string } | null
+  seniority: string
+}
+
+export type JobDetail = JobItem & { jd_text: string; parsed: ParsedJD | null }
 export type JobPage = { items: JobItem[]; total: number }
 
 export type DiscoveryStatus = {
@@ -230,6 +247,24 @@ export type DiscoveryStatus = {
   adapters: { ats: AtsKind; label: string; companies: number; failing: number; last_polled_at: string | null }[]
   ai_available: boolean
 }
+
+export type MatchingStatus = {
+  scored: number
+  unscored: number
+  ai_read: number
+  above_threshold: number
+  ai_available: boolean
+  email_ready: boolean
+  telegram_ready: boolean
+  last_scored_at: string | null
+  digest_sent_at: string | null
+  digest_ok: boolean | null
+  digest_message: string
+  next_digest_at: string | null
+  digest_due: boolean
+}
+
+export type DigestPreview = { subject: string; text: string; jobs: number; more: number }
 
 /** "3 h ago", "2 days ago": for times the server sends in UTC ISO format. */
 export function ago(iso: string | null): string {

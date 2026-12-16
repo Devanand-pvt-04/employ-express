@@ -5,6 +5,7 @@ import type { Preferences, Role, User, WorkMode } from '../api'
 import { useAuth } from '../auth'
 import TagInput from '../components/TagInput'
 import Companies from '../discovery/Companies'
+import DigestPanel from '../matching/DigestPanel'
 import { useSearchParams } from 'react-router-dom'
 
 const WORK_MODES: { value: WorkMode; label: string }[] = [
@@ -272,7 +273,10 @@ function SearchSettings() {
         </label>
       </Section>
 
-      <Section title="Daily digest">
+      <Section
+        title="Daily digest"
+        hint="Your best new matches, with their scores and reasons, once a day: by email from your job Gmail to itself, and by your Telegram bot."
+      >
         <div className="row">
           <label>
             Minimum fit score: <strong>{p.score_threshold}</strong>
@@ -344,6 +348,7 @@ function SearchSettings() {
             onChange={(e) => set('ghosted_after_days', Number(e.target.value))}
           />
         </label>
+        <DigestPanel dirty={dirty} />
       </Section>
 
       <div className="savebar">

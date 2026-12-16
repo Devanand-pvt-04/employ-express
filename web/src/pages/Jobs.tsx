@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ago, api, send } from '../api'
-import type { DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus } from '../api'
+import type { DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD, Reason } from '../api'
 
 type View = 'inbox' | 'saved' | 'dismissed' | 'all'
 const VIEWS: { value: View; label: string }[] = [
@@ -27,6 +27,94 @@ const SITES = [
 ]
 const MODES: Record<string, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' }
 const PAGE = 50
+const MIN_SCORES = [
+  [0, 'Any score'],
+  [40, '40+'],
+  [60, '60+'],
+  [80, '80+'],
+] as const
+
+function ScoreBadge({ job }: { job: JobItem }) {
+  if (job.score === null) return <span className="score score-none" title="Not scored yet">–</span>
+  if (job.filtered)
+    return (
+      <span className="score score-out" title={`Ruled out by your preferences (it would score ${job.score})`}>
+        Out
+      </span>
+    )
+  const level = job.score >= 70 ? 'high' : job.score >= 45 ? 'mid' : 'low'
+  const how = job.score_source === 'ai' ? 'from the AI’s reading of the description' : 'from keywords in the text'
+  return (
+    <span className={`score score-${level}`} title={`Fit score ${job.score} of 100, ${how}`}>
+      {job.score}
+    </span>
+  )
+}
+
+function Reasons({ reasons, limit }: { reasons: Reason[]; limit?: number }) {
+  const shown = limit ? reasons.slice(0, limit) : reasons
+  if (!shown.length) return null
+  return (
+    <ul className="reasons">
+      {shown.map((r, i) => (
+        <li key={i} className={r.filter ? 'reason-out' : r.good ? 'reason-good' : 'reason-bad'}>
+          {r.filter ? 'Ruled out: ' : ''}
+          {r.text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function money(n: number, currency: string): string {
+  if (currency === 'INR' && n >= 100000) return `${(n / 100000).toLocaleString(undefined, { maximumFractionDigits: 1 })} L`
+  return n.toLocaleString()
+}
+
+function Parsed({ p }: { p: ParsedJD }) {
+  const years =
+    p.years_min !== null && p.years_max !== null
+      ? `${p.years_min} to ${p.years_max} years`
+      : p.years_min !== null
+        ? `${p.years_min}+ years`
+        : p.years_max !== null
+          ? `up to ${p.years_max} years`
+          : ''
+  const pay = p.salary
+    ? [p.salary.min, p.salary.max]
+        .filter((x): x is number => x !== null)
+        .map((x) => money(x, p.salary!.currency))
+        .join(' to ') + ` ${p.salary.currency}${p.salary.period ? ' a ' + p.salary.period : ''}`
+    : ''
+  return (
+    <dl className="parsed small">
+      {p.required_skills.length > 0 && (
+        <>
+          <dt>Required</dt>
+          <dd>{p.required_skills.join(', ')}</dd>
+        </>
+      )}
+      {p.nice_to_have_skills.length > 0 && (
+        <>
+          <dt>Nice to have</dt>
+          <dd>{p.nice_to_have_skills.join(', ')}</dd>
+        </>
+      )}
+      {years && (
+        <>
+          <dt>Experience</dt>
+          <dd>{years}</dd>
+        </>
+      )}
+      {pay && (
+        <>
+          <dt>Pay</dt>
+          <dd>{pay}</dd>
+        </>
+      )}
+    </dl>
+  )
+}
 
 function AddJob({ aiAvailable, onAdded }: { aiAvailable: boolean; onAdded: (job: JobDetail) => void }) {
   const [open, setOpen] = useState(false)
@@ -109,7 +197,8 @@ function JobRow({
   }
 
   return (
-    <li className={`job ${job.status === 'new' ? 'unread' : ''}`}>
+    <li className={`job ${job.status === 'new' ? 'unread' : ''} ${job.filtered ? 'ruled-out' : ''}`}>
+      <ScoreBadge job={job} />
       <div className="job-main">
         <button className="job-title" onClick={toggle} aria-expanded={open}>
           {job.title}
@@ -141,9 +230,18 @@ function JobRow({
           )}
           {job.changed_at && <span className="pill">Updated {ago(job.changed_at)}</span>}
           {job.closed_at && <span className="pill pill-bad">Closed {ago(job.closed_at)}</span>}
+          {job.score !== null && job.score_source === 'keywords' && !job.partial && (
+            <span className="pill" title="The AI reads the most promising descriptions a few at a time; this one is scored on keywords for now">
+              Keyword score
+            </span>
+          )}
         </div>
+        <Reasons reasons={open ? job.reasons : job.reasons.filter((r) => r.kind !== 'place')} limit={open ? undefined : 3} />
         {open && detail && (
-          <div className="jd">{detail.jd_text || <span className="muted">No description yet.</span>}</div>
+          <>
+            {detail.parsed && <Parsed p={detail.parsed} />}
+            <div className="jd">{detail.jd_text || <span className="muted">No description yet.</span>}</div>
+          </>
         )}
       </div>
       <div className="fact-actions">
@@ -179,7 +277,10 @@ export default function JobsPage() {
   const [view, setView] = useState<View>('inbox')
   const [q, setQ] = useState('')
   const [site, setSite] = useState('')
-  const [rolesOnly, setRolesOnly] = useState(true)
+  const [rolesOnly, setRolesOnly] = useState(false)
+  const [sort, setSort] = useState<'score' | 'newest'>('score')
+  const [minScore, setMinScore] = useState(0)
+  const [showOut, setShowOut] = useState(false)
   const [closed, setClosed] = useState(false)
   const [page, setPage] = useState<JobPage | null>(null)
   const [status, setStatus] = useState<DiscoveryStatus | null>(null)
@@ -194,10 +295,13 @@ export default function JobsPage() {
         site,
         roles_only: String(rolesOnly),
         include_closed: String(closed),
+        sort,
+        min_score: String(minScore),
+        show_filtered: String(showOut),
         limit: String(PAGE),
         offset: String(offset),
       }).toString(),
-    [view, q, site, rolesOnly, closed],
+    [view, q, site, rolesOnly, closed, sort, minScore, showOut],
   )
 
   const load = useCallback(async () => {
@@ -248,7 +352,8 @@ export default function JobsPage() {
           <h1>Jobs</h1>
           <p className="muted">
             New postings from your <Link to="/preferences?tab=companies">watched companies</Link> and your job alert
-            emails, checked every hour. Scores and the daily digest arrive in the next milestone.
+            emails, checked every hour and scored from 0 to 100 against your{' '}
+            <Link to="/preferences">preferences</Link> and skills. The best new ones go out in your daily digest.
           </p>
         </div>
         <div className="actions">
@@ -320,9 +425,24 @@ export default function JobsPage() {
             </option>
           ))}
         </select>
+        <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as 'score' | 'newest')}>
+          <option value="score">Best match first</option>
+          <option value="newest">Newest first</option>
+        </select>
+        <select aria-label="Minimum score" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))}>
+          {MIN_SCORES.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
         <label className="check">
           <input type="checkbox" checked={rolesOnly} onChange={(e) => setRolesOnly(e.target.checked)} />
           Only my target roles
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={showOut} onChange={(e) => setShowOut(e.target.checked)} />
+          Show ruled out
         </label>
         <label className="check">
           <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} />

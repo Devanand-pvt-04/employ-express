@@ -24,6 +24,8 @@ from app.discovery.store import (
     upsert_job,
 )
 from app.discovery.text import clip, content_hash, normalize_title
+from app.matching import parse
+from app.matching import run as matching
 from app.models import (
     Company,
     Credential,
@@ -60,6 +62,8 @@ MAX_WATCHED = 300
 RECHECK_AFTER = timedelta(hours=1)
 RUN_EVERY_S = 120
 USER_RUN_BUDGET_S = 120.0
+MATCH_RUN_BUDGET_S = 30.0
+MATCH_RUN_AI = 2
 _last_run: dict[int, float] = {}
 
 BOARD_URLS = {
@@ -358,6 +362,8 @@ def _job_out(job: Job, company: Company, match: Match, sources: list[JobSourceOu
         location=job.location, work_mode=job.work_mode, url=job.url, partial=job.partial,
         posted_at=job.posted_at, first_seen=job.first_seen, changed_at=job.changed_at,
         closed_at=job.closed_at, status=match.status, via=match.via, sources=sources,
+        score=match.score, score_source=match.score_source, filtered=match.filtered,
+        reasons=list(match.reasons or []),
     )  # fmt: skip
 
 
@@ -368,6 +374,9 @@ def list_jobs(
     site: str = Query("", max_length=40),
     roles_only: bool = False,
     include_closed: bool = False,
+    sort: str = Query("score", pattern="^(score|newest)$"),
+    min_score: int = Query(0, ge=0, le=100),
+    show_filtered: bool = True,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user: User = Depends(current_user),
@@ -398,7 +407,18 @@ def list_jobs(
                 or_(JobSource.user_id.is_(None), JobSource.user_id == user.id),
             )
         )
-    rows = db.execute(stmt.order_by(Job.first_seen.desc(), Job.id.desc())).all()
+    if min_score:
+        stmt = stmt.where(Match.score >= min_score)
+    if not show_filtered:
+        stmt = stmt.where(Match.filtered.is_(False))
+    if sort == "score":
+        # Ruled-out jobs last, then best score first; jobs not scored yet after scored ones.
+        stmt = stmt.order_by(
+            Match.filtered, Match.score.is_(None), Match.score.desc(), Job.first_seen.desc()
+        )
+    else:
+        stmt = stmt.order_by(Job.first_seen.desc(), Job.id.desc())
+    rows = db.execute(stmt).all()
     if roles_only:
         terms = _role_terms(db, user)
         if terms:
@@ -431,7 +451,17 @@ def get_job(job_id: int, user: User = Depends(current_user), db: Session = Depen
         match.status = "shown"
         db.commit()
     srcs = _sources(db, [job.id], user)
-    return JobDetail(**_job_out(job, company, match, srcs.get(job.id, [])), jd_text=job.jd_text)
+    return JobDetail(
+        **_job_out(job, company, match, srcs.get(job.id, [])),
+        jd_text=job.jd_text,
+        parsed=_parsed(job),
+    )
+
+
+def _parsed(job: Job) -> dict | None:
+    if not job.jd_parsed or job.partial:
+        return None
+    return {k: v for k, v in job.jd_parsed.items() if k not in ("v", "hash")}
 
 
 @router.patch("/jobs/{job_id}", response_model=JobOut)
@@ -530,10 +560,24 @@ def add_job(
         match.status = "saved"
     db.commit()
     job = result.job
+    _read_and_score(db, user, settings, job, company)
     return JobDetail(
         **_job_out(job, company, match, _sources(db, [job.id], user).get(job.id, [])),
         jd_text=job.jd_text,
+        parsed=_parsed(job),
     )
+
+
+def _read_and_score(db: Session, user: User, settings: Settings, job: Job, company: Company):
+    """A job added by hand is read by the AI and scored right away (one AI call)."""
+    conf = llm.config_for(db, user, settings) if parse.needs_parse(job) else None
+    if conf:
+        try:
+            parse.parse_job(job, company.name, matching.asker(conf, settings))
+            db.commit()
+        except llm.LLMError:
+            db.rollback()
+    matching.score_user(db, user.id, discovery.Budget(20))
 
 
 # --- status and Check now --------------------------------------------------------------------
@@ -595,6 +639,7 @@ def run_now(
     _last_run[user.id] = time.monotonic()
     before = db.scalar(select(func.count()).select_from(Match).where(Match.user_id == user.id))
     result = discovery.run(db, settings, USER_RUN_BUDGET_S, user=user)
+    scored = matching.run(db, settings, MATCH_RUN_BUDGET_S, user=user, ai_per_key=MATCH_RUN_AI)
     after = db.scalar(select(func.count()).select_from(Match).where(Match.user_id == user.id))
     inbox = result["inbox"].get(user.id, {})
     parts = []
@@ -606,5 +651,9 @@ def run_now(
         parts.append(f"checked {len(result['polled'])} companies")
     if result["jds_filled"]:
         parts.append(f"fetched {result['jds_filled']} job descriptions")
+    if scored["scored"]:
+        parts.append(f"scored {scored['scored']} jobs")
+    if scored["ai_read"]:
+        parts.append(f"the AI read {scored['ai_read']} descriptions")
     message = ("Done: " + ", ".join(parts) + ".") if parts else "Nothing was due."
     return RunResult(message=message, new_jobs=after - before)

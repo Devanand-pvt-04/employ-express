@@ -8,10 +8,11 @@ model (Groq's free plan by default, or any OpenAI-compatible API), and costs not
 run. There is no server to look after, and nothing runs on your laptop. It never
 logs in to LinkedIn or Naukri and never submits an application for you.
 
-> **Status: Milestone 3 (Discovery).** Accounts, Preferences, the Setup checklist, connection
-> tests, the fact bank, the master resume PDF, the Claude prompt pack, the company watch list,
-> job alert emails and the Jobs screen work today. Matching, digests, tailoring and tracking
-> arrive in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 4 (Matching and digest).** Accounts, Preferences, the Setup checklist,
+> connection tests, the fact bank, the master resume PDF, the Claude prompt pack, the company
+> watch list, job alert emails, fit scores with reasons, the jobs inbox and the daily email and
+> Telegram digest work today. Tailoring and tracking arrive in later milestones (see
+> [Roadmap](#roadmap)).
 
 ## Deploy
 
@@ -33,7 +34,7 @@ tokens and API keys can't be decrypted and you'll need to enter them again.
 | Piece | Where | Cost |
 | --- | --- | --- |
 | API | Google Cloud Run, Mumbai, scales to zero | $0 (free tier) |
-| Scheduled jobs: nightly `backup`, hourly `tick` (discovery now, digests later) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (2 of the 3 free jobs) |
+| Scheduled jobs: nightly `backup`, hourly `tick` (discovery, scoring, digests) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (2 of the 3 free jobs) |
 | Database | Turso (hosted SQLite), 5 GB free | $0 |
 | Web UI | Cloudflare Pages, which also forwards `/api` to Cloud Run | $0 |
 | Nightly backups | Cloudflare R2, 10 GB free | $0 |
@@ -70,6 +71,9 @@ the database. Nothing user-specific is hardcoded.
 | `EE_CRON_SECRET` | empty | Shared secret Cloud Scheduler sends to run scheduled jobs. |
 | `EE_BACKUP_S3_*` | empty | S3-compatible storage (Cloudflare R2) for nightly backups. See the deploy guide. |
 | `EE_DISCOVERY_BUDGET_SECONDS` | `600` | How long one hourly discovery run may work before leaving the rest for the next. |
+| `EE_MATCH_BUDGET_SECONDS` | `150` | How long scoring may work in each hourly run. |
+| `EE_MATCH_AI_PER_RUN` | `3` | Job descriptions the AI model reads per hourly run, per API key (about 72 a day, inside Groq's free daily tokens). The rest are scored on keywords until their turn. |
+| `EE_APP_URL` | empty | The web UI's address (for example `https://employexpress.pages.dev`), linked from digests. |
 
 ## What Milestone 1 includes
 
@@ -105,6 +109,25 @@ On the **Jobs** screen and the **Companies** tab of Preferences.
 | DISC-5 | The same job from several places (an alert and the company's board, say) is one job with all its links, matched on company, title and city |
 | DISC-6 | Companies in your alerts that have a readable board are suggested for the watch list |
 | DISC-7 | Add a job by its link, or paste the description (the AI model reads title and company from it) |
+
+## What Milestone 4 includes
+
+On the **Jobs** screen and the **Daily digest** section of Preferences.
+
+| Spec ID | What you get |
+| --- | --- |
+| MATCH-1 | The AI model reads each full job description once (shared by everyone whose inbox has it) into required and nice-to-have skills, years of experience, location, work mode, pay and seniority. The parsed fields show when you open a job |
+| MATCH-2 | Every job gets a fit score from 0 to 100: title against your target roles (25), skills against your stacks and fact bank (40), experience against your band (15), location and work mode (10), include keywords (10), each with the reasons shown. The inbox sorts best match first |
+| MATCH-3 | Hard filters from Preferences run first: excluded companies, exclude keywords, locations, work modes and experience band. Ruled-out jobs drop to the bottom with the reason (hidden unless you tick **Show ruled out**) and never reach the digest |
+| MATCH-4 | Company size and brand are never looked at |
+| NOT-1 | A daily digest at your time, in your timezone: the top new matches at or above your minimum score, with score and reasons. Each job is sent once. Preview it or send a test from Preferences |
+| NOT-2 | Delivered by email from your job Gmail to itself, and by your Telegram bot (phone push through the Telegram app) |
+| NOT-4 | Email and Telegram can each be turned off |
+
+The AI's free daily limit is spent where it counts: a keyword prefilter scores every job first,
+and only the best-scoring jobs that pass the hard filters go to the AI, a few per hourly run.
+Until then a job shows a **Keyword score**. Status changes and the review queue join the digest
+with tracking (Milestone 6).
 
 Polling is polite: one request per company per day, a descriptive User-Agent, and no logins
 anywhere. Jobs are shared between accounts on an instance only as postings; each person's
@@ -178,8 +201,8 @@ docker-compose.yml    optional local run: api + web (nginx) on a SQLite file
 
 1. **Foundation**: accounts, Preferences, Setup checklist, connection tests, cloud deploy.
 2. **Profile**: resume import, fact bank editor, master resume PDF, Claude prompt pack.
-3. **Discovery** (this): ATS adapters, alert email parsers, dedupe, company watch list.
-4. **Matching and digest**: JD parsing, fit score with reasons, jobs inbox, email and Telegram
+3. **Discovery**: ATS adapters, alert email parsers, dedupe, company watch list.
+4. **Matching and digest** (this): JD parsing, fit score with reasons, jobs inbox, email and Telegram
    digest.
 5. **Tailoring and coach**: tailored resume with fact tracing, keyword gap, LinkedIn coach.
 6. **Tracking**: tracker board, email classifier, review queue, ghosting, instant alerts.

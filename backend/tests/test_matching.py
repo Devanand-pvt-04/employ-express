@@ -1,0 +1,493 @@
+"""Milestone 4: JD parsing, fit scores and hard filters, scoring runs, digests."""
+
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app import llm, notify
+from app.discovery.store import now_utc
+from app.matching import digest, parse
+from app.matching import run as matching
+from app.matching import skills as sk
+from app.matching.score import load_profile, score_job, years_from_text
+from app.models import Company, Credential, Fact, Job, Match, MatchState, Preference, User
+from app.security import encrypt_secret
+
+JD = """About the role
+We're hiring a Backend Engineer to build APIs in Python and FastAPI on PostgreSQL.
+You'll deploy with Docker on AWS. 0-2 years of experience. Kafka is a plus.
+""" + ("More about the team and our product. " * 10)
+
+
+@pytest.fixture
+def db(db_session_factory):
+    with db_session_factory() as session:
+        yield session
+
+
+def make_user(db, email="deva@example.com", **pref) -> User:
+    user = User(email=email, password_hash="x", timezone="Asia/Kolkata")
+    db.add(user)
+    db.flush()
+    defaults = dict(
+        roles=[{"title": "Backend Engineer", "synonyms": ["SDE"]}],
+        stacks=["Python", "FastAPI", "PostgreSQL"],
+        exp_min=0,
+        exp_max=2,
+        locations=["Bangalore"],
+        work_modes=["hybrid", "remote"],
+        score_threshold=60,
+        digest_size=10,
+    )
+    defaults.update(pref)
+    db.add(Preference(user_id=user.id, **defaults))
+    db.commit()
+    return user
+
+
+def make_job(db, user, title="Backend Engineer", company="Acme Labs", location="Bengaluru",
+             jd=JD, partial=False, work_mode="hybrid", **kw) -> tuple[Job, Match]:  # fmt: skip
+    co = db.scalar(select(Company).where(Company.name == company))
+    if co is None:
+        co = Company(name=company, normalized_name=company.lower())
+        db.add(co)
+        db.flush()
+    job = Job(
+        company_id=co.id, title=title, location=location, work_mode=work_mode, url="https://x/1",
+        jd_text=jd, partial=partial, dedupe_key=f"{company}|{title}|{location}", **kw,
+    )  # fmt: skip
+    db.add(job)
+    db.flush()
+    match = Match(user_id=user.id, job_id=job.id, via="watch", status="new")
+    db.add(match)
+    db.commit()
+    return job, match
+
+
+PARSED = {
+    "required_skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "AWS"],
+    "nice_to_have_skills": ["Kafka"],
+    "years_min": 0,
+    "years_max": 2,
+    "location": "Bengaluru",
+    "work_mode": "hybrid",
+    "salary": {"min": 1200000, "max": 1800000, "currency": "inr", "period": "year"},
+    "seniority": "entry",
+}
+
+
+# --- skills and text --------------------------------------------------------------------
+
+
+def test_skill_aliases_and_text_search():
+    assert sk.canon("Postgres") == sk.canon("PostgreSQL") == "postgresql"
+    assert sk.canon("Amazon Web Services (AWS)") == "aws"
+    text = "We use Go, Node.js and k8s. Go to market fast; the rest of the team. C# too."
+    assert sk.in_text("Golang", text)
+    assert sk.in_text("node", text) and sk.in_text("kubernetes", text)
+    assert not sk.in_text("javascript", text)  # "js" inside Node.js isn't JavaScript
+    assert not sk.in_text("go", "go to market") and not sk.in_text("rest api", "the rest")
+    assert sk.in_text("c#", text) and not sk.in_text("c", "plan c")
+    assert sk.covers("AWS Lambda", {"aws": "AWS"})
+    assert not sk.covers("Java", {"javascript": "JavaScript"})
+
+
+def test_years_from_text():
+    assert years_from_text("Needs 3+ years of experience in Java") == (3, None)
+    assert years_from_text("2-4 yrs experience") == (2, 4)
+    assert years_from_text("We have 10 years in business") == (None, None)
+
+
+# --- parsing (MATCH-1) --------------------------------------------------------------------
+
+
+def test_parse_cleans_the_answer_and_is_cached(db):
+    user = make_user(db)
+    job, _ = make_job(db, user)
+    calls = []
+
+    def ask(system, prompt):
+        calls.append(prompt)
+        return {
+            **PARSED,
+            "years_min": "5",
+            "years_max": 3,
+            "work_mode": "On-site",
+            "required_skills": ["Python", "python", "", "x" * 100],
+            "seniority": "guru",
+        }
+
+    assert parse.needs_parse(job)
+    out = parse.parse_job(job, "Acme Labs", ask)
+    assert out["required_skills"] == ["Python", "x" * 59 + "…"]
+    assert (out["years_min"], out["years_max"]) == (3, 5)
+    assert out["work_mode"] == "onsite" and out["seniority"] == ""
+    assert out["salary"]["currency"] == "INR"
+    assert "Acme Labs" in calls[0] and "Backend Engineer" in calls[0]
+    assert not parse.needs_parse(job)
+    job.jd_text = JD + " Now with Rust."
+    assert parse.needs_parse(job)
+
+
+def test_snippets_and_short_text_are_not_sent_to_the_ai(db):
+    user = make_user(db)
+    job, _ = make_job(db, user, partial=True)
+    assert not parse.needs_parse(job)
+    job2, _ = make_job(db, user, title="SDE", jd="short")
+    assert not parse.needs_parse(job2)
+
+
+# --- scoring and hard filters (MATCH-2, MATCH-3) -------------------------------------------
+
+
+def _score(db, user, job):
+    return score_job(load_profile(db, user.id), job, db.get(Company, job.company_id))
+
+
+def test_good_match_scores_high_with_reasons(db):
+    user = make_user(db)
+    job, _ = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    r = _score(db, user, job)
+    assert r.source == "ai" and not r.filtered
+    texts = [x["text"] for x in r.reasons]
+    assert any("Title matches Backend Engineer" in t for t in texts)
+    assert any(t.startswith("Has 3 of 5 required skills") for t in texts)
+    assert any("Missing required: Docker, AWS" in t for t in texts)
+    assert any("within your band" in t for t in texts)
+    assert 60 <= r.score <= 90
+
+
+def test_fact_bank_skills_count(db):
+    user = make_user(db)
+    db.add(
+        Fact(user_id=user.id, kind="skill", title="Cloud", tags=["Docker", "Amazon Web Services"])
+    )
+    db.commit()
+    job, _ = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    r = _score(db, user, job)
+    assert any(t["text"].startswith("Has 5 of 5 required") for t in r.reasons)
+
+
+def test_keyword_score_without_ai(db):
+    user = make_user(db)
+    job, _ = make_job(db, user)
+    r = _score(db, user, job)
+    assert r.source == "keywords"
+    assert any("Mentions your skills: Python, FastAPI, PostgreSQL" in x["text"] for x in r.reasons)
+    other, _ = make_job(db, user, title="Sales Manager", jd="Sell things. " * 30)
+    low = _score(db, user, other)
+    assert low.score < r.score - 30
+    assert any("doesn't match your target roles" in x["text"] for x in low.reasons)
+
+
+@pytest.mark.parametrize(
+    ("pref", "job_kw", "why"),
+    [
+        ({"excluded_companies": ["ACME LABS Pvt Ltd"]}, {}, "excluded companies"),
+        ({"exclude_keywords": ["fastapi"]}, {}, "exclude list"),
+        ({}, {"location": "Pune", "work_mode": "onsite"}, "you want hybrid, remote"),
+        ({}, {"location": "Pune"}, "Location Pune isn't one of your locations"),
+        ({"work_modes": ["hybrid"]}, {"location": "Remote", "work_mode": "remote"}, "remote"),
+        ({}, {"jd": JD.replace("0-2 years", "5+ years")}, "Asks for 5+ years"),
+    ],
+)
+def test_hard_filters(db, pref, job_kw, why):
+    user = make_user(db, **pref)
+    job, _ = make_job(db, user, **job_kw)
+    r = _score(db, user, job)
+    assert r.filtered
+    assert why in r.reasons[0]["text"] and r.reasons[0]["filter"]
+
+
+def test_country_location_accepts_its_cities(db):
+    user = make_user(db, locations=["India"])
+    job, _ = make_job(db, user, location="Hyderabad")
+    assert not _score(db, user, job).filtered
+
+
+def test_senior_title_is_marked_down_for_an_early_career_band(db):
+    user = make_user(db)
+    job, _ = make_job(db, user, title="Senior Backend Engineer", jd=JD.replace("0-2 years ", ""))
+    plain, _ = make_job(db, user, jd=JD.replace("0-2 years ", ""), location="Bangalore")
+    senior = _score(db, user, job)
+    assert any("reads senior" in x["text"] for x in senior.reasons)
+    assert senior.score < _score(db, user, plain).score
+
+
+# --- scoring runs ------------------------------------------------------------------------
+
+
+def test_score_user_scores_and_rescores_on_changes(db):
+    user = make_user(db)
+    job, match = make_job(db, user)
+    assert matching.score_user(db, user.id) == 1
+    assert match.score is not None and match.scored_at is not None
+    assert matching.score_user(db, user.id) == 0  # nothing changed
+    pref = db.get(Preference, user.id)
+    pref.excluded_companies = ["Acme Labs"]
+    db.commit()
+    assert matching.score_user(db, user.id) == 1
+    assert match.filtered
+    job.jd_text = JD + " updated"
+    db.commit()
+    assert matching.score_user(db, user.id) == 1
+
+
+class FakeAI:
+    def __init__(self, fail=None):
+        self.calls = 0
+        self.fail = fail
+
+    def __call__(self, conf, system, prompt, timeout=None, client=None):
+        self.calls += 1
+        if self.fail:
+            raise self.fail
+        return PARSED
+
+
+def _with_key(db, user, settings):
+    db.add(Credential(user_id=user.id, kind="llm", settings={},
+                      secret_encrypted=encrypt_secret("gsk_test", settings)))  # fmt: skip
+    db.commit()
+
+
+def test_run_reads_promising_jobs_only_within_the_cap(db, settings, monkeypatch):
+    user = make_user(db)
+    _with_key(db, user, settings)
+    ai = FakeAI()
+    monkeypatch.setattr(llm, "chat_json", ai)
+    good = [make_job(db, user, title="Backend Engineer", location=f"Bengaluru {i}")[0]
+            for i in range(3)]  # fmt: skip
+    bad, _ = make_job(db, user, title="Sales Manager", jd="Sell things. " * 30)
+    filtered, _ = make_job(db, user, location="Pune", work_mode="onsite")
+    out = matching.run(db, settings, 60, ai_per_key=2)
+    assert ai.calls == 2 and out["ai_read"] == 2
+    assert bad.jd_parsed is None and filtered.jd_parsed is None
+    read = [j for j in good if j.jd_parsed]
+    assert len(read) == 2
+    m = db.scalar(select(Match).where(Match.job_id == read[0].id))
+    assert m.score_source == "ai"
+
+
+def test_run_stops_reading_when_rate_limited(db, settings, monkeypatch):
+    user = make_user(db)
+    _with_key(db, user, settings)
+    ai = FakeAI(fail=llm.RateLimited("limit", retry_after=None))
+    monkeypatch.setattr(llm, "chat_json", ai)
+    for i in range(3):
+        make_job(db, user, location=f"Bengaluru {i}")
+    out = matching.run(db, settings, 60, ai_per_key=3)
+    assert ai.calls == 1 and out["ai_read"] == 0 and out["errors"]
+    assert out["scored"] == 3
+
+
+# --- digest (NOT-1, NOT-2, NOT-4) --------------------------------------------------------
+
+
+def test_digest_due_after_its_time_once_per_day(db, settings):
+    user = make_user(db, digest_time="08:00")
+    pref = db.get(Preference, user.id)
+    ist = lambda h, m=0: datetime(2026, 12, 16, h, m, tzinfo=UTC) - timedelta(hours=5, minutes=30)  # noqa: E731
+    assert digest.due(user, pref, None, settings, ist(7, 59)) == "2026-12-15"  # yesterday's
+    state = MatchState(user_id=user.id, digest_date="2026-12-15")
+    assert digest.due(user, pref, state, settings, ist(7, 59)) is None
+    assert digest.due(user, pref, state, settings, ist(8, 5)) == "2026-12-16"
+    state.digest_date = "2026-12-16"
+    assert digest.due(user, pref, state, settings, ist(23, 5)) is None
+    # A late digest time isn't skipped when the hourly run falls after midnight.
+    pref.digest_time = "23:30"
+    state.digest_date = "2026-12-15"
+    assert digest.due(user, pref, state, settings, ist(23, 5)) is None
+    assert digest.due(user, pref, state, settings, ist(23, 5) + timedelta(hours=1)) == "2026-12-16"
+    pref.notify_email = pref.notify_telegram = False
+    assert digest.due(user, pref, None, settings, ist(9)) is None
+
+
+def test_digest_lists_top_matches_above_threshold(db, settings):
+    settings.app_url = "https://ee.pages.dev/"
+    user = make_user(db, digest_size=1)
+    a, ma = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    b, mb = make_job(db, user, location="Bangalore")
+    c, mc = make_job(db, user, title="Sales Manager", jd="Sell. " * 50)
+    matching.score_user(db, user.id)
+    assert ma.score >= 60 and mc.score < 60
+    d = digest.build(db, user, db.get(Preference, user.id), settings)
+    top = max((ma, mb), key=lambda m: m.score)
+    assert d.match_ids == [top.id] and d.more == 1
+    assert "1 new match scoring 60+" in d.text
+    assert "https://ee.pages.dev/jobs" in d.text and "Sales Manager" not in d.text
+    assert "<b>" in d.telegram and "<a href=" in d.html
+
+
+def _channels(db, user, settings):
+    db.add(Credential(user_id=user.id, kind="smtp",
+                      settings={"host": "smtp.gmail.com", "port": 465, "username": "job@gmail.com"},
+                      secret_encrypted=encrypt_secret("app pass", settings)))  # fmt: skip
+    db.add(Credential(user_id=user.id, kind="telegram", settings={"chat_id": "42"},
+                      secret_encrypted=encrypt_secret("123:abc", settings)))  # fmt: skip
+    db.commit()
+
+
+def test_run_all_sends_once_and_marks_jobs(db, settings, monkeypatch):
+    user = make_user(db)
+    _channels(db, user, settings)
+    _, match = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    matching.score_user(db, user.id)
+    sent = []
+
+    def fake(channel, ok, message):
+        return lambda *a, **k: sent.append(channel) or notify.Sent(channel, ok, message)
+
+    monkeypatch.setattr(notify, "send_email", fake("email", True, "Emailed"))
+    monkeypatch.setattr(notify, "send_telegram", fake("telegram", False, "Nope"))
+    out = digest.run_all(db, settings)
+    assert out[user.id]["ok"] and sent == ["email", "telegram"]
+    assert match.digested_at is not None
+    state = db.get(MatchState, user.id)
+    assert state.digest_ok and "Emailed" in state.digest_message and "Nope" in state.digest_message
+    assert digest.run_all(db, settings) == {}  # not again today
+    # Tomorrow's digest won't repeat the job.
+    state.digest_date = "2000-01-01"
+    db.commit()
+    d = digest.build(db, user, db.get(Preference, user.id), settings)
+    assert d.match_ids == [] and "No new matches" in d.text
+
+
+def test_telegram_message_is_sent_in_parts(db, settings):
+    user = make_user(db)
+    _channels(db, user, settings)
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        r = notify.send_telegram(db, user.id, ("x" * 3000 + "\n\n") * 3, settings, client=client)
+    assert r.ok and len(seen) == 3
+    assert b'"parse_mode":"HTML"' in seen[0].content.replace(b" ", b"")
+    assert "/bot123:abc/sendMessage" in str(seen[0].url)
+
+
+def test_email_goes_from_the_job_gmail_to_itself(db, settings, monkeypatch):
+    user = make_user(db)
+    _channels(db, user, settings)
+    box = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            box["host"] = host
+
+        def login(self, u, p):
+            box["login"] = (u, p)
+
+        def send_message(self, msg):
+            box["msg"] = msg
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr(notify.smtplib, "SMTP_SSL", FakeSMTP)
+    r = notify.send_email(db, user.id, "Subj", "text", "<b>html</b>", settings)
+    assert r.ok
+    assert box["login"] == ("job@gmail.com", "app pass")
+    assert box["msg"]["To"] == "job@gmail.com" and box["msg"]["Subject"] == "Subj"
+
+
+def test_unconfigured_channels_report_it(db, settings):
+    user = make_user(db)
+    assert not notify.send_email(db, user.id, "s", "t", "h", settings).ok
+    assert "Setup" in notify.send_telegram(db, user.id, "t", settings).message
+
+
+# --- API ----------------------------------------------------------------------------------
+
+
+def _me(db):
+    return db.scalar(select(User).where(User.email == "deva@example.com"))
+
+
+def test_jobs_api_returns_scores_sorted(authed, db_session_factory, monkeypatch):
+    authed.put("/api/preferences", json={
+        "roles": [{"title": "Backend Engineer", "synonyms": []}], "stacks": ["Python", "FastAPI"],
+        "locations": ["Bengaluru"], "exp_min": 0, "exp_max": 2,
+    })  # fmt: skip
+    with db_session_factory() as db:
+        user = _me(db)
+        make_job(db, user, title="Sales Manager", jd="Sell. " * 50)
+        make_job(db, user, location="Bangalore")
+        make_job(db, user, location="Pune", work_mode="onsite")
+        make_job(db, user, location="Remote", work_mode="remote",
+                 jd_parsed={"v": 1, "hash": "x", **PARSED})  # fmt: skip
+        matching.score_user(db, user.id)
+    items = authed.get("/api/discovery/jobs").json()["items"]
+    scores = [i["score"] for i in items if not i["filtered"]]
+    assert scores == sorted(scores, reverse=True)
+    assert items[-1]["filtered"] and items[-1]["location"] == "Pune"
+    assert items[0]["reasons"]
+    hidden = authed.get("/api/discovery/jobs?show_filtered=false&min_score=50").json()
+    assert all(not i["filtered"] and i["score"] >= 50 for i in hidden["items"])
+    remote = next(i for i in items if i["location"] == "Remote")
+    detail = authed.get(f"/api/discovery/jobs/{remote['id']}").json()
+    assert detail["parsed"]["required_skills"][0] == "Python" and "hash" not in detail["parsed"]
+
+
+def test_saving_preferences_rescores(authed, db_session_factory):
+    authed.get("/api/preferences")
+    with db_session_factory() as db:
+        user = _me(db)
+        _, match = make_job(db, user)
+    body = authed.get("/api/preferences").json()
+    body["excluded_companies"] = ["Acme Labs"]
+    assert authed.put("/api/preferences", json=body).status_code == 200
+    with db_session_factory() as db:
+        m = db.scalar(select(Match).where(Match.user_id == _me(db).id))
+        assert m.filtered and m.score is not None
+
+
+def test_status_preview_and_test_send(authed, db_session_factory, settings, monkeypatch):
+    authed.put("/api/preferences", json={"stacks": ["Python"], "score_threshold": 10})
+    with db_session_factory() as db:
+        make_job(db, _me(db))
+        matching.score_user(db, _me(db).id)
+    s = authed.get("/api/matching/status").json()
+    assert s["scored"] == 1 and s["above_threshold"] == 1
+    assert not s["email_ready"] and s["next_digest_at"] and s["digest_due"]
+    p = authed.get("/api/matching/digest/preview").json()
+    assert p["jobs"] == 1 and "Backend Engineer at Acme Labs" in p["text"]
+    subjects = []
+
+    def email(db, uid, subject, *a):
+        subjects.append(subject)
+        return notify.Sent("email", True, "Emailed")
+
+    monkeypatch.setattr(notify, "send_email", email)
+    monkeypatch.setattr(notify, "send_telegram", lambda *a: notify.Sent("telegram", True, "Sent"))
+    r = authed.post("/api/matching/digest/test").json()
+    assert r["ok"] and subjects[0].startswith("[Test] ")
+    with db_session_factory() as db:  # a test doesn't use up the jobs
+        assert db.scalar(select(Match)).digested_at is None
+
+
+def test_tick_runs_discovery_matching_and_digests(db_session_factory, monkeypatch):
+    import app.db
+    from app import tick
+    from app.discovery import run as discovery
+
+    monkeypatch.setattr(app.db, "SessionLocal", db_session_factory)
+    monkeypatch.setattr(discovery, "tick", lambda: {"status": "ok", "errors": []})
+    with db_session_factory() as db:
+        user = make_user(db, notify_telegram=False)
+        make_job(db, user)
+    monkeypatch.setattr(notify, "send_email", lambda *a, **k: notify.Sent("email", True, "Emailed"))
+    out = tick.tick()
+    assert out["scored"] == 1 and out["digests"] == {str(user.id): "1 jobs"}
+    assert out["errors"] == []
+    with db_session_factory() as db:
+        assert db.get(MatchState, user.id).digest_date
+
+
+def test_now_utc_is_aware():
+    assert now_utc().tzinfo is not None
