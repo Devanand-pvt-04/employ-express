@@ -90,3 +90,82 @@ export type Connection = {
 }
 
 export type CheckResult = { ok: boolean; message: string; detail: string | null }
+
+/** POST a file as multipart form data (the JSON helpers above can't). */
+export async function upload<T>(path: string, form: FormData): Promise<T> {
+  const res = await fetch(path, { method: 'POST', credentials: 'same-origin', body: form })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(res.status, detailToMessage(body.detail))
+  return body as T
+}
+
+// --- profile (Milestone 2) ---
+
+export type FactKind =
+  | 'role'
+  | 'project'
+  | 'achievement'
+  | 'skill'
+  | 'education'
+  | 'link'
+  | 'certification'
+export type FactSource = 'resume' | 'linkedin' | 'user' | 'claude'
+
+export type FactFields = {
+  kind: FactKind
+  title: string
+  org: string
+  location: string
+  start: string
+  end: string
+  current: boolean
+  text: string
+  metrics: string[]
+  url: string
+  tags: string[]
+  in_resume: boolean
+}
+
+export type Fact = FactFields & {
+  id: number
+  parent_id: number | null
+  sort_order: number
+  source: FactSource
+  verified_at: string | null
+  updated_at: string | null
+}
+
+export type FactDraft = FactFields & { children: FactDraft[] }
+
+export type Contact = {
+  full_name: string
+  headline: string
+  email: string
+  phone: string
+  location: string
+  summary: string
+}
+
+export type Profile = { contact: Contact; facts: Fact[] }
+
+export type ImportPreview = {
+  source: FactSource
+  contact: Contact
+  facts: FactDraft[]
+  used_ai: boolean
+  warnings: string[]
+}
+
+export type ApplyResult = { added: number; updated: number; deleted: number }
+
+export type ProposedChange = {
+  op: 'add' | 'update' | 'delete'
+  fact_id: number | null
+  before: Fact | null
+  after: FactDraft | null
+  parent_id: number | null
+  reason: string
+  warnings: string[]
+}
+
+export type PromptReplyPreview = { changes: ProposedChange[]; errors: string[] }

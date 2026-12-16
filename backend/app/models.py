@@ -92,3 +92,61 @@ class SetupProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+FACT_KINDS = ("role", "project", "achievement", "skill", "education", "link", "certification")
+FACT_SOURCES = ("resume", "linkedin", "user", "claude")
+
+
+class Fact(Base):
+    """One true thing about the user's career: the only source for generated text (FB-1, FB-2).
+
+    Roles and projects can hold achievements (bullets) through parent_id. A skill fact is one
+    group of skills, its title the group name and tags the skills.
+    """
+
+    __tablename__ = "facts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("facts.id", ondelete="CASCADE"), default=None, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(300), default="")
+    org: Mapped[str] = mapped_column(String(200), default="")  # company, institution, issuer
+    location: Mapped[str] = mapped_column(String(120), default="")
+    start: Mapped[str] = mapped_column(String(7), default="")  # YYYY or YYYY-MM
+    end: Mapped[str] = mapped_column(String(7), default="")  # blank with current=True: ongoing
+    current: Mapped[bool] = mapped_column(Boolean, default=False)
+    text: Mapped[str] = mapped_column(Text, default="")
+    metrics: Mapped[list] = mapped_column(JSON, default=list)  # ["40% faster", "2M users"]
+    url: Mapped[str] = mapped_column(String(500), default="")
+    tags: Mapped[list] = mapped_column(JSON, default=list)  # skills used, or a skill group
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    in_resume: Mapped[bool] = mapped_column(Boolean, default=True)
+    source: Mapped[str] = mapped_column(String(20), default="user")
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ResumeContact(Base):
+    """The header of the user's resume: name, headline, contact details and summary."""
+
+    __tablename__ = "resume_contacts"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    full_name: Mapped[str] = mapped_column(String(120), default="")
+    headline: Mapped[str] = mapped_column(String(200), default="")
+    email: Mapped[str] = mapped_column(String(320), default="")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    location: Mapped[str] = mapped_column(String(120), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

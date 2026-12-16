@@ -47,8 +47,10 @@ def dump(engine: Engine, path: Path, now: datetime | None = None) -> Path:
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
         for table in Base.metadata.sorted_tables:
-            # Raw column values, so the dump round-trips exactly whatever SQLite stored.
-            rows = conn.execute(text(f'SELECT * FROM "{table.name}"')).mappings()
+            # Raw column values, so the dump round-trips exactly whatever SQLite stored. Rows go
+            # in key order so a fact's parent (always created first) is restored before it.
+            order = ", ".join(f'"{c.name}"' for c in table.primary_key.columns) or "rowid"
+            rows = conn.execute(text(f'SELECT * FROM "{table.name}" ORDER BY {order}')).mappings()
             tables[table.name] = [{k: _encode(v) for k, v in row.items()} for row in rows]
     doc = {
         "format": FORMAT,
