@@ -1,0 +1,6 @@
+[
+  {"id": 1, "name": "Finlo", "slug": "finlo", "website": "https://finlo.example", "all_locations": "Bengaluru, KA, India", "team_size": 40, "isHiring": true, "status": "Active", "regions": ["India", "South Asia"]},
+  {"id": 2, "name": "Faraway Robotics", "slug": "faraway", "website": "https://faraway.example", "all_locations": "San Francisco, CA, USA", "team_size": 12, "isHiring": true, "status": "Active", "regions": ["United States of America", "America / Canada"]},
+  {"id": 3, "name": "Anywhere Labs", "slug": "anywhere", "website": "https://anywhere.example", "all_locations": "", "team_size": 8, "isHiring": true, "status": "Active", "regions": ["Fully Remote", "Remote"]},
+  {"id": 4, "name": "Closed Co", "slug": "closed", "website": "https://closed.example", "all_locations": "Pune, MH, India", "isHiring": true, "status": "Inactive", "regions": ["India"]}
+]

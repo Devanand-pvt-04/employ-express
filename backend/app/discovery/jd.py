@@ -16,18 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.discovery.ats import BoardError, RawJob, fetch_one, find_ats_in_html, parse_ats_url
-from app.discovery.http import Robots
+from app.discovery.http import NEVER_FETCH, Robots, never_fetch  # noqa: F401  (re-exported)
 from app.discovery.text import html_to_text, work_mode_from
 from app.models import Job, JobSource
 
-NEVER_FETCH = ("linkedin.com", "naukri.com", "indeed.com", "indeed.co.in")
 MAX_ATTEMPTS = 3
 ATS_SITES = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
-
-
-def never_fetch(url: str) -> bool:
-    host = re.sub(r"^https?://", "", url or "").split("/")[0].lower()
-    return any(host == d or host.endswith("." + d) for d in NEVER_FETCH)
 
 
 @dataclass

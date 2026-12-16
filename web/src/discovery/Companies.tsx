@@ -10,6 +10,13 @@ function BoardStatus({ c }: { c: WatchedCompany }) {
   return <span className="pill">Not checked yet</span>
 }
 
+const FOUND_VIA: Record<string, string> = {
+  alert: 'in your alerts',
+  search: 'from job-site searches',
+  explore: 'found by exploring its board',
+  startups: 'at this startup (from the startup list)',
+}
+
 /** The company watch list (DISC-1), its board health and suggestions from alerts (DISC-6). */
 export default function Companies() {
   const [companies, setCompanies] = useState<WatchedCompany[] | null>(null)
@@ -93,7 +100,7 @@ export default function Companies() {
 
       {suggestions.length > 0 && (
         <section className="card">
-          <h2>Suggested from your job alerts</h2>
+          <h2>Suggested: companies where the app found jobs for you</h2>
           <p className="muted small">These companies showed up in your alert emails and have a board the app can read.</p>
           <ul className="company-list">
             {suggestions.map((s) => (
@@ -101,7 +108,7 @@ export default function Companies() {
                 <div className="company-main">
                   <span className="strong">{s.company.name}</span>
                   <span className="muted small">
-                    {s.company.ats_label} · {s.alert_jobs} {s.alert_jobs === 1 ? 'job' : 'jobs'} in your alerts
+                    {s.company.ats_label} · {s.alert_jobs} {s.alert_jobs === 1 ? 'job' : 'jobs'} {FOUND_VIA[s.found_via] ?? 'found for you'}
                   </span>
                 </div>
                 <div className="fact-actions">

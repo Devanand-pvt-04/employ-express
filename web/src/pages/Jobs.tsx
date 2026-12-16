@@ -24,6 +24,9 @@ const SITES = [
   ['wellfound', 'Wellfound alerts'],
   ['instahyre', 'Instahyre alerts'],
   ['cutshort', 'Cutshort alerts'],
+  ['adzuna', 'Adzuna search'],
+  ['jooble', 'Jooble search'],
+  ['himalayas', 'Himalayas search'],
 ]
 const MODES: Record<string, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' }
 const PAGE = 50
@@ -223,6 +226,11 @@ function JobRow({
               </span>
             ),
           )}
+          {job.via === 'explore' && (
+            <span className="pill" title="From a company board you don't watch; its title fits one of your target roles">
+              Found by exploring
+            </span>
+          )}
           {job.partial && (
             <span className="pill" title="Only the alert's snippet is known; the full description couldn't be read">
               Snippet only
@@ -270,6 +278,56 @@ function JobRow({
         )}
       </div>
     </li>
+  )
+}
+
+function FoundForYou({ status }: { status: DiscoveryStatus }) {
+  const on = status.sources.filter((s) => s.enabled)
+  if (!on.length && !status.explore?.enabled) {
+    return (
+      <p className="muted small">
+        The app isn't looking for jobs on its own. Turn it on under <Link to="/preferences">Preferences</Link>.
+      </p>
+    )
+  }
+  const ex = status.explore
+  return (
+    <details className="small found-for-you">
+      <summary className="muted">
+        Found on its own: {ex?.jobs ?? 0} jobs in your inbox from{' '}
+        {on.map((s) => s.label.replace(' (Y Combinator)', '')).join(', ')}
+        {ex?.enabled && ` and ${ex.companies} company boards it explores`}.
+      </summary>
+      <ul>
+        {status.sources.map((s) => (
+          <li key={s.source}>
+            <span className="strong">{s.label}</span>
+            {': '}
+            {!s.enabled ? (
+              'off'
+            ) : s.needs_key && !s.has_key ? (
+              <>
+                needs a free key on <Link to="/setup">Setup</Link>
+              </>
+            ) : s.last_run_at ? (
+              <span className={s.last_ok === false ? 'error' : ''}>
+                {ago(s.last_run_at)}, {s.last_message}
+                {s.source !== 'startups' && ` ${s.added} jobs added so far.`}
+              </span>
+            ) : (
+              'runs in the next hourly check'
+            )}
+          </li>
+        ))}
+        {ex && (
+          <li>
+            <span className="strong">Exploring</span>: {ex.companies} boards you don't watch are read daily, and
+            postings that fit your target roles join your inbox. {ex.startups_with_board} of {ex.startups_listed}{' '}
+            listed startups have a board the app can read.
+          </li>
+        )}
+      </ul>
+    </details>
   )
 }
 
@@ -351,9 +409,10 @@ export default function JobsPage() {
         <div>
           <h1>Jobs</h1>
           <p className="muted">
-            New postings from your <Link to="/preferences?tab=companies">watched companies</Link> and your job alert
-            emails, checked every hour and scored from 0 to 100 against your{' '}
-            <Link to="/preferences">preferences</Link> and skills. The best new ones go out in your daily digest.
+            New postings from your <Link to="/preferences?tab=companies">watched companies</Link>, your job alert
+            emails, and what the app finds on its own: daily job-site searches and the boards of companies it comes
+            across. Checked every hour and scored from 0 to 100 against your <Link to="/preferences">preferences</Link>{' '}
+            and skills. The best new ones go out in your daily digest.
           </p>
         </div>
         <div className="actions">
@@ -385,6 +444,7 @@ export default function JobsPage() {
         </p>
       )}
       {inbox?.last_ok === false && <p className="result error">{inbox.last_message}</p>}
+      {status && <FoundForYou status={status} />}
       {inbox && inbox.unparsed.length > 0 && (
         <details className="result error">
           <summary>{inbox.unparsed.length} alert emails couldn't be read</summary>

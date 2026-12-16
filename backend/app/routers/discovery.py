@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import llm
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.discovery import alerts, ats, jd
+from app.discovery import alerts, ats, explore, jd
 from app.discovery import run as discovery
 from app.discovery.http import Robots, make_client
 from app.discovery.store import (
@@ -34,6 +34,7 @@ from app.models import (
     MailCursor,
     Match,
     Preference,
+    SourceState,
     SuggestionDismissal,
     User,
     Watch,
@@ -42,6 +43,7 @@ from app.schemas import (
     AdapterHealth,
     CompanyOut,
     DiscoveryStatus,
+    ExploreHealth,
     InboxStatus,
     JobDetail,
     JobOut,
@@ -50,6 +52,7 @@ from app.schemas import (
     JobStatusIn,
     ManualJobIn,
     RunResult,
+    SourceHealth,
     SuggestionOut,
     WatchIn,
     WatchResult,
@@ -271,24 +274,45 @@ def check_company(
 
 @router.get("/suggestions", response_model=list[SuggestionOut])
 def suggestions(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Companies with a supported board where the app found jobs for you: in your alert emails,
+    your job-site searches, or by exploring boards you don't watch (DISC-6, DISC-9)."""
     watched = select(Watch.company_id).where(Watch.user_id == user.id)
     dismissed = select(SuggestionDismissal.company_id).where(SuggestionDismissal.user_id == user.id)
+    n_jobs = func.count(func.distinct(Job.id))
     rows = db.execute(
-        select(Company, func.count(func.distinct(Job.id)))
+        select(Company, n_jobs)
         .join(Job, Job.company_id == Company.id)
-        .join(JobSource, JobSource.job_id == Job.id)
+        .join(Match, Match.job_id == Job.id)
         .where(
-            JobSource.user_id == user.id,
-            JobSource.source == "alert_email",
+            Match.user_id == user.id,
+            Match.via.in_(("alert_email", "search", "explore")),
+            Match.status != "dismissed",
             Company.ats.is_not(None),
             Company.id.not_in(watched),
             Company.id.not_in(dismissed),
         )
         .group_by(Company.id)
-        .order_by(func.count(func.distinct(Job.id)).desc(), Company.name)
+        .order_by(n_jobs.desc(), Company.name)
         .limit(30)
     ).all()
-    return [SuggestionOut(company=company_out(c), alert_jobs=n) for c, n in rows]
+    vias: dict[int, set[str]] = {}
+    if rows:
+        for cid, via in db.execute(
+            select(Job.company_id, Match.via)
+            .join(Match, Match.job_id == Job.id)
+            .where(Match.user_id == user.id, Job.company_id.in_([c.id for c, _ in rows]))
+        ):
+            vias.setdefault(cid, set()).add(via)
+
+    def how(c: Company) -> str:
+        got = vias.get(c.id, set())
+        if "alert_email" in got:
+            return "alert"
+        if "search" in got:
+            return "search"
+        return "startups" if c.found_via == "startups" else "explore"
+
+    return [SuggestionOut(company=company_out(c), alert_jobs=n, found_via=how(c)) for c, n in rows]
 
 
 @router.post("/suggestions/{company_id}/watch", response_model=WatchResult, status_code=201)
@@ -320,7 +344,7 @@ def dismiss_suggestion(
 
 # --- jobs ----------------------------------------------------------------------------------
 
-SITE_LABELS = {**alerts.SITES}
+SITE_LABELS = {**alerts.SITES, **{k: v for k, v in explore.LABELS.items() if k != "startups"}}
 
 
 def _role_terms(db: Session, user: User) -> list[set[str]]:
@@ -350,6 +374,8 @@ def _sources(db: Session, job_ids: list[int], user: User) -> dict[int, list[JobS
         label = SITE_LABELS.get(s.site, s.site)
         if s.source == "manual":
             label = "Added by you"
+        elif s.source == "search":
+            label = f"{label} search"
         out.setdefault(s.job_id, []).append(
             JobSourceOut(source=s.source, site=s.site, label=label, url=s.url)
         )
@@ -621,6 +647,69 @@ def discovery_status(
         inbox=inbox,
         adapters=adapters,
         ai_available=llm.config_for(db, user, settings) is not None,
+        sources=_source_health(db, user),
+        explore=_explore_health(db, user),
+    )
+
+
+def _source_health(db: Session, user: User) -> list[SourceHealth]:
+    pref = db.get(Preference, user.id) or Preference(user_id=user.id)
+    states = {
+        s.source: s for s in db.scalars(select(SourceState).where(SourceState.user_id == user.id))
+    }
+    keys = set(
+        db.scalars(
+            select(Credential.kind).where(
+                Credential.user_id == user.id, Credential.secret_encrypted.is_not(None)
+            )
+        )
+    )
+    out = []
+    for source in (*explore.SEARCH_SOURCES, "startups"):
+        st = states.get(source)
+        enabled = (
+            pref.discover_search is not False
+            if source != "startups"
+            else pref.discover_startups is not False and pref.discover_explore is not False
+        )
+        out.append(
+            SourceHealth(
+                source=source,
+                label=explore.LABELS[source],
+                enabled=enabled,
+                needs_key=source in explore.NEEDS_KEY,
+                has_key=source in keys,
+                last_run_at=st.last_run_at if st else None,
+                next_run_at=st.next_run_at if st else None,
+                last_ok=st.last_ok if st else None,
+                last_message=st.last_message if st else "",
+                results=st.results if st else 0,
+                added=st.added if st else 0,
+            )
+        )
+    return out
+
+
+def _explore_health(db: Session, user: User) -> ExploreHealth:
+    pref = db.get(Preference, user.id)
+    watched = select(Watch.company_id).where(Watch.user_id == user.id)
+    count = func.count(Company.id)
+    explored = db.scalar(select(count).where(Company.ats.is_not(None), Company.id.not_in(watched)))
+    startups = db.scalar(select(count).where(Company.found_via == "startups"))
+    with_board = db.scalar(
+        select(count).where(Company.found_via == "startups", Company.ats.is_not(None))
+    )
+    jobs = db.scalar(
+        select(func.count(Match.id)).where(
+            Match.user_id == user.id, Match.via.in_(("search", "explore"))
+        )
+    )
+    return ExploreHealth(
+        enabled=not pref or pref.discover_explore is not False,
+        companies=explored or 0,
+        startups_listed=startups or 0,
+        startups_with_board=with_board or 0,
+        jobs=jobs or 0,
     )
 
 
@@ -647,6 +736,11 @@ def run_now(
         parts.append(f"read {inbox['emails']} new emails")
     elif inbox.get("error"):
         parts.append(inbox["error"])
+    searched = result["searches"].get(user.id, {})
+    ran = [explore.LABELS[k] for k, v in searched.items() if "results" in v]
+    if ran:
+        found = sum(v.get("added", 0) for v in searched.values())
+        parts.append(f"searched {', '.join(ran)} ({found} new jobs)")
     if result["polled"]:
         parts.append(f"checked {len(result['polled'])} companies")
     if result["jds_filled"]:

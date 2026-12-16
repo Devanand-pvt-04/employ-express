@@ -63,6 +63,10 @@ export type Preferences = {
   notify_email: boolean
   notify_telegram: boolean
   ghosted_after_days: number
+  discover_search: boolean
+  discover_explore: boolean
+  discover_startups: boolean
+  search_country: string
   updated_at?: string | null
 }
 
@@ -78,7 +82,7 @@ export type SetupStep = {
   done: boolean
 }
 
-export type ConnectionKind = 'imap' | 'smtp' | 'telegram' | 'llm'
+export type ConnectionKind = 'imap' | 'smtp' | 'telegram' | 'llm' | 'adzuna' | 'jooble'
 
 export type Connection = {
   kind: ConnectionKind
@@ -190,7 +194,11 @@ export type WatchedCompany = {
 }
 
 export type WatchResult = { company: WatchedCompany; message: string; new_jobs: number }
-export type Suggestion = { company: WatchedCompany; alert_jobs: number }
+export type Suggestion = {
+  company: WatchedCompany
+  alert_jobs: number
+  found_via: 'alert' | 'search' | 'startups' | 'explore' | ''
+}
 
 export type MatchStatus = 'new' | 'shown' | 'saved' | 'dismissed'
 export type JobSource = { source: string; site: string; label: string; url: string }
@@ -246,6 +254,28 @@ export type DiscoveryStatus = {
   }
   adapters: { ats: AtsKind; label: string; companies: number; failing: number; last_polled_at: string | null }[]
   ai_available: boolean
+  sources: SourceHealth[]
+  explore: {
+    enabled: boolean
+    companies: number
+    startups_listed: number
+    startups_with_board: number
+    jobs: number
+  } | null
+}
+
+export type SourceHealth = {
+  source: 'adzuna' | 'jooble' | 'himalayas' | 'startups'
+  label: string
+  enabled: boolean
+  needs_key: boolean
+  has_key: boolean
+  last_run_at: string | null
+  next_run_at: string | null
+  last_ok: boolean | null
+  last_message: string
+  results: number
+  added: number
 }
 
 export type MatchingStatus = {

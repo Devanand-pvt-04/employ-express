@@ -1,0 +1,27 @@
+{
+  "totalCount": 2,
+  "jobs": [
+    {
+      "id": 7781234455661,
+      "title": "Backend Developer",
+      "location": "Pune, Maharashtra",
+      "snippet": "&nbsp;...Node.js <b>backend developer</b> for our SaaS product, 0-2 years...&nbsp;",
+      "salary": "₹6,00,000 - ₹9,00,000",
+      "source": "naukri.com",
+      "type": "Full-time",
+      "link": "https://jooble.org/desc/7781234455661?ckey=backend",
+      "company": "Kitebox Labs",
+      "updated": "2026-12-15T00:00:00.0000000"
+    },
+    {
+      "id": 7781234455662,
+      "title": "Backend Developer",
+      "location": "Chennai, Tamil Nadu",
+      "snippet": "Backend developer, 1-3 years",
+      "type": "Full-time",
+      "link": "https://jooble.org/desc/7781234455662",
+      "company": "Chennai Soft",
+      "updated": "2026-12-15T00:00:00.0000000"
+    }
+  ]
+}

@@ -110,6 +110,18 @@ On the **Jobs** screen and the **Companies** tab of Preferences.
 | DISC-6 | Companies in your alerts that have a readable board are suggested for the watch list |
 | DISC-7 | Add a job by its link, or paste the description (the AI model reads title and company from it) |
 
+## Proactive discovery
+
+The app also finds jobs without being pointed at them, under **Preferences > Finding jobs on
+its own**. See [docs/proactive-discovery.md](docs/proactive-discovery.md) for how job sites do
+this and what the app does.
+
+| Spec ID | What you get |
+| --- | --- |
+| DISC-8 | Daily job-site searches for your target roles in your locations: Himalayas (remote jobs, no key), Adzuna and Jooble (free keys, added on Setup) |
+| DISC-9 | Explore: the boards of companies the app comes across (alerts, searches, other people's watch lists, the startup list) are read daily, and postings that fit your target roles and pass your filters join your inbox |
+| DISC-10 | Hiring startups in your country from Y Combinator's public list are added to the companies explored, and their boards are found from their websites |
+
 ## What Milestone 4 includes
 
 On the **Jobs** screen and the **Daily digest** section of Preferences.
@@ -179,7 +191,8 @@ backend/
     resume_pdf.py     master resume PDF via Typst
     prompt_pack.py    Claude prompt pack and reading Claude's reply
     jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup, tick)
-    discovery/        ATS adapters, alert email parsers, JD fetch, dedupe, the hourly run
+    discovery/        ATS adapters, alert email parsers, JD fetch, dedupe, the hourly run,
+                      job-search feeds and proactive discovery (feeds.py, explore.py)
     backup.py         database dump and restore, upload to object storage
     libsql_dialect.py SQLAlchemy driver for Turso
     setup_steps.py    the setup checklist content

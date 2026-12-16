@@ -31,7 +31,7 @@ def test_checklist_covers_spec_sources():
 
 def test_connection_defaults(authed):
     conns = {c["kind"]: c for c in authed.get("/api/setup/connections").json()}
-    assert set(conns) == {"imap", "smtp", "telegram", "llm"}
+    assert set(conns) == {"imap", "smtp", "telegram", "llm", "adzuna", "jooble"}
     assert conns["imap"]["settings"]["host"] == "imap.gmail.com"
     assert conns["llm"]["settings"]["base_url"].startswith("https://")
     assert conns["imap"]["has_secret"] is False

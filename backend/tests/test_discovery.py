@@ -315,7 +315,7 @@ def test_poll_records_new_changed_and_closed(db):
     db.commit()
     with fake.client() as client:
         stats = discovery.poll_company(db, company, client)
-        assert stats == {"ok": True, "found": 2, "new": 2, "changed": 0, "closed": 0}
+        assert stats == {"ok": True, "found": 2, "new": 2, "changed": 0, "closed": 0, "explored": 0}
         assert len(list(db.scalars(select(Match).where(Match.user_id == user.id)))) == 2
 
         data = board("greenhouse")

@@ -1,8 +1,10 @@
-"""The discovery run: read alert emails, find boards, poll watched companies, fetch JDs.
+"""The discovery run: read alert emails, search job sites, find boards, poll watched and
+explored companies, fetch JDs.
 
 Cloud Scheduler calls it every hour as the `tick` job (POST /api/jobs/tick). Each run works
 until its time budget is spent and leaves the rest for the next one, so a run never outlasts
 the request. Each company is polled at most once a day (DISC-2); a failing board backs off.
+Proactive discovery (searches, explored boards, the startup list) is in explore.py.
 """
 
 import imaplib
@@ -17,8 +19,8 @@ from sqlalchemy.orm import Session
 
 from app import llm
 from app.config import Settings, get_settings
-from app.discovery import alerts, ats, jd
-from app.discovery.http import Robots, make_client
+from app.discovery import alerts, ats, explore, jd
+from app.discovery.http import Robots, make_client, never_fetch
 from app.discovery.store import (
     Seen,
     aware,
@@ -39,8 +41,9 @@ POLL_EVERY = timedelta(hours=20)  # "once a day", with slack so an hourly run do
 FIRST_READ_DAYS = 14  # how far back the first inbox read goes
 MAX_EMAILS_PER_RUN = 150
 MAX_AI_CALLS_PER_USER = 20
-PROBES_PER_RUN = 8
+PROBES_PER_RUN = 12
 JD_FETCHES_PER_RUN = 40
+EXPLORE_POLLS_PER_RUN = 30  # boards nobody watches, read for users who explore (DISC-9)
 RECHECK_ATS_AFTER = timedelta(days=30)
 
 
@@ -58,8 +61,11 @@ class Budget:
 # --- polling ATS boards ---------------------------------------------------------------------
 
 
-def poll_company(db: Session, company: Company, client: httpx.Client) -> dict:
-    """Read one company's board; record new, changed and closed postings."""
+def poll_company(
+    db: Session, company: Company, client: httpx.Client, seekers: "explore.Seekers | None" = None
+) -> dict:
+    """Read one company's board; record new, changed and closed postings. Watchers get every
+    posting; users who explore get the ones that fit their target roles (DISC-9)."""
     now = now_utc()
     company.last_polled_at = now
     try:
@@ -73,8 +79,9 @@ def poll_company(db: Session, company: Company, client: httpx.Client) -> dict:
         return {"ok": False, "error": str(exc)}
 
     users = watchers(db, company.id)
-    stats = {"ok": True, "found": len(raws), "new": 0, "changed": 0, "closed": 0}
+    stats = {"ok": True, "found": len(raws), "new": 0, "changed": 0, "closed": 0, "explored": 0}
     seen_refs: set[str] = set()
+    open_jobs: list[tuple[ats.RawJob, Job]] = []
     for raw in raws:
         if not raw.title:
             continue
@@ -99,6 +106,7 @@ def poll_company(db: Session, company: Company, client: httpx.Client) -> dict:
         )
         stats["new"] += result.created
         stats["changed"] += result.changed
+        open_jobs.append((raw, result.job))
         if result.created or result.new_source:
             for user_id in users:
                 ensure_match(db, user_id, result.job.id, "watch")
@@ -116,6 +124,8 @@ def poll_company(db: Session, company: Company, client: httpx.Client) -> dict:
         if job and job.closed_at is None:
             job.closed_at = now
             stats["closed"] += 1
+    seekers = seekers or explore.Seekers()
+    stats["explored"] = explore.match_explorers(db, company, open_jobs, seekers)
     company.poll_ok = True
     company.fail_count = 0
     company.open_jobs = len(seen_refs)
@@ -145,32 +155,59 @@ def due_companies(db: Session, user_id: int | None = None) -> list[Company]:
 # --- finding boards for companies seen in alerts (DISC-6) -----------------------------------
 
 
+def board_from_site(website: str, client: httpx.Client, robots: Robots) -> ats.AtsRef | None:
+    """A company's ATS board, from links on its home page or its careers page."""
+    if not website or never_fetch(website):
+        return None
+    base = website.rstrip("/")
+    if not base.startswith("http"):
+        base = "https://" + base
+    for url in (base, base + "/careers", base + "/jobs"):
+        if not robots.allowed(url):
+            continue
+        try:
+            resp = client.get(url, headers={"Accept": "text/html"})
+        except httpx.HTTPError:
+            continue
+        if resp.status_code != 200:
+            continue
+        ref = ats.parse_ats_url(str(resp.url)) or ats.find_ats_in_html(resp.text)
+        if ref:
+            return ats.AtsRef(ref.ats, ref.token)
+    return None
+
+
 def probe_companies(db: Session, client: httpx.Client, budget: Budget, limit: int) -> int:
-    """Look for supported boards of companies seen in alert emails."""
+    """Look for supported boards of companies seen in alert emails or search results, and of
+    startups from the startup list (DISC-6, DISC-10)."""
     cutoff = now_utc() - RECHECK_ATS_AFTER
     seen_in_alerts = exists().where(
-        JobSource.source == "alert_email",
+        JobSource.source.in_(("alert_email", "search")),
         JobSource.job_id == Job.id,
         Job.company_id == Company.id,
     )
+    found_by_app = Company.found_via == "startups"
     rows = list(
         db.scalars(
             select(Company)
             .where(
                 Company.ats.is_(None),
                 or_(Company.ats_checked_at.is_(None), Company.ats_checked_at < cutoff),
-                seen_in_alerts,
+                or_(seen_in_alerts, found_by_app),
             )
             .order_by(Company.ats_checked_at.is_not(None), Company.id.desc())
             .limit(limit)
         )
     )
     found = 0
+    robots = Robots(client)
     for company in rows:
         if budget.spent():
             break
         company.ats_checked_at = now_utc()
-        ref = ats.probe_board(company.name, client)
+        ref = board_from_site(company.careers_url, client, robots) or ats.probe_board(
+            company.name, client
+        )
         if ref:
             taken = db.scalar(
                 select(Company).where(Company.ats == ref.ats, Company.board_token == ref.token)
@@ -377,7 +414,11 @@ def run(
     budget = Budget(budget_s)
     own = client is None
     client = client or make_client()
-    summary: dict = {"inbox": {}, "boards_found": 0, "polled": {}, "jds_filled": 0, "errors": []}
+    summary: dict = {
+        "inbox": {}, "searches": {}, "startups": {}, "boards_found": 0, "polled": {},
+        "explored": {}, "jds_filled": 0, "errors": [],
+    }  # fmt: skip
+    seekers = explore.Seekers()
     try:
         users = [user] if user else list(db.scalars(select(User)))
         for u in users:
@@ -389,6 +430,22 @@ def run(
                 db.rollback()
                 log.exception("Inbox read failed for user %s", u.id)
                 summary["errors"].append(f"inbox {u.id}: {exc}")
+        for u in users:
+            if budget.left() < 60:
+                break
+            try:
+                summary["searches"][u.id] = explore.run_searches(db, u, settings, client, seekers)
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                log.exception("Job-site searches failed for user %s", u.id)
+                summary["errors"].append(f"search {u.id}: {exc}")
+        if user is None:
+            try:
+                summary["startups"] = explore.seed_startups(db, users, client, seekers)
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                log.exception("Startup list failed")
+                summary["errors"].append(f"startups: {exc}")
         try:
             summary["boards_found"] = probe_companies(db, client, budget, PROBES_PER_RUN)
         except Exception as exc:  # noqa: BLE001
@@ -399,11 +456,23 @@ def run(
             if budget.left() < 15:
                 break
             try:
-                summary["polled"][company.name] = poll_company(db, company, client)
+                summary["polled"][company.name] = poll_company(db, company, client, seekers)
             except Exception as exc:  # noqa: BLE001
                 db.rollback()
                 log.exception("Polling %s failed", company.name)
                 summary["errors"].append(f"poll {company.name}: {exc}")
+        # Boards nobody watches, for users who explore. Only in the hourly run: Check now
+        # stays quick.
+        if user is None and explore.anyone_explores(db):
+            for company in explore.explore_due(db, EXPLORE_POLLS_PER_RUN):
+                if budget.left() < 120:  # leave time for descriptions
+                    break
+                try:
+                    summary["explored"][company.name] = poll_company(db, company, client, seekers)
+                except Exception as exc:  # noqa: BLE001
+                    db.rollback()
+                    log.exception("Exploring %s failed", company.name)
+                    summary["errors"].append(f"explore {company.name}: {exc}")
         try:
             summary["jds_filled"] = fill_jds(
                 db, client, Robots(client), budget, JD_FETCHES_PER_RUN, user.id if user else None
@@ -426,13 +495,20 @@ def tick() -> dict:
     with SessionLocal() as db:
         result = run(db, settings, settings.discovery_budget_seconds)
     polled = result["polled"]
+    explored = result["explored"]
+    both = list(polled.values()) + list(explored.values())
+    searched = [s for per in result["searches"].values() for s in per.values()]
     return {
         "status": "ok",
         "emails_read": sum(v.get("emails", 0) for v in result["inbox"].values()),
         "alert_jobs": sum(v.get("jobs", 0) for v in result["inbox"].values()),
+        "search_jobs": sum(s.get("added", 0) for s in searched),
         "companies_polled": len(polled),
-        "new_jobs": sum(v.get("new", 0) for v in polled.values()),
-        "closed_jobs": sum(v.get("closed", 0) for v in polled.values()),
+        "companies_explored": len(explored),
+        "explore_jobs": sum(v.get("explored", 0) for v in both),
+        "startups_added": result["startups"].get("new_companies", 0),
+        "new_jobs": sum(v.get("new", 0) for v in both),
+        "closed_jobs": sum(v.get("closed", 0) for v in both),
         "boards_found": result["boards_found"],
         "jds_filled": result["jds_filled"],
         "errors": result["errors"][:10],

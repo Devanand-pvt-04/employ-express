@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app import connections
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import Credential, SetupProgress, User, utcnow
+from app.models import Credential, Preference, SetupProgress, User, utcnow
 from app.schemas import (
     CheckResult,
     ConnectionIn,
@@ -164,6 +164,12 @@ async def test_connection(
         result = await run_in_threadpool(connections.test_smtp, conf, secret, timeout, to)
     elif kind == "telegram":
         result = await run_in_threadpool(connections.test_telegram, conf, secret, timeout)
+    elif kind in ("adzuna", "jooble"):
+        pref = db.get(Preference, user.id)
+        country = (pref.search_country if pref else "") or "in"
+        result = await run_in_threadpool(
+            connections.test_job_search, kind, conf, secret, timeout, country
+        )
     else:
         key = _llm_key(cred, settings)
         result = await run_in_threadpool(connections.test_llm, conf, key, timeout)
