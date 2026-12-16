@@ -66,6 +66,14 @@ def parse_json_reply(text: str):
     raise ValueError("The reply isn't valid JSON")
 
 
+def _error(resp: httpx.Response) -> dict:
+    try:
+        err = resp.json().get("error")
+    except ValueError:
+        return {"message": resp.text[:300]}
+    return err if isinstance(err, dict) else {"message": str(err or resp.text[:300])}
+
+
 def chat_json(
     conf: LLMConfig,
     system: str,
@@ -73,30 +81,38 @@ def chat_json(
     timeout: float = 90.0,
     client: httpx.Client | None = None,
 ) -> dict:
-    """Send one chat request in JSON mode and return the parsed object."""
-    body = {
+    """Send one chat request in JSON mode and return the parsed object.
+
+    JSON mode is strict on some providers: Groq answers HTTP 400 (json_validate_failed) when the
+    model's output isn't valid JSON, which gpt-oss models do now and then. Then the rejected
+    output is used if it parses, or the request is retried once without JSON mode, since the
+    prompt asks for JSON anyway and the reader tolerates text around it.
+    """
+    body: dict = {
         "model": conf.model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "temperature": 0,
         "response_format": {"type": "json_object"},
     }
+    if "gpt-oss" in conf.model:
+        body["reasoning_effort"] = "low"  # extraction needs little thought; saves tokens
+    headers = {"Authorization": f"Bearer {conf.api_key}"}
     own = client is None
     client = client or httpx.Client(timeout=timeout)
     try:
         try:
-            resp = client.post(
-                f"{conf.base_url}/chat/completions",
-                json=body,
-                headers={"Authorization": f"Bearer {conf.api_key}"},
-            )
-            if resp.status_code == 400 and "response_format" in resp.text:
-                # Some providers or models have no JSON mode; the prompt asks for JSON anyway.
+            resp = client.post(f"{conf.base_url}/chat/completions", json=body, headers=headers)
+            if resp.status_code == 400:
+                err = _error(resp)
+                if failed := err.get("failed_generation"):
+                    try:
+                        data = parse_json_reply(failed)
+                        if isinstance(data, dict):
+                            return data
+                    except ValueError:
+                        pass
                 body.pop("response_format")
-                resp = client.post(
-                    f"{conf.base_url}/chat/completions",
-                    json=body,
-                    headers={"Authorization": f"Bearer {conf.api_key}"},
-                )
+                resp = client.post(f"{conf.base_url}/chat/completions", json=body, headers=headers)
         except httpx.HTTPError as exc:
             raise LLMError(f"Couldn't reach the AI model at {conf.base_url}.") from exc
     finally:
@@ -109,7 +125,8 @@ def chat_json(
     if resp.status_code == 413:
         raise LLMError("The document is too long for the AI model's limit.")
     if resp.status_code != 200:
-        raise LLMError(f"The AI model answered with HTTP {resp.status_code}.")
+        message = str(_error(resp).get("message") or "")[:200]
+        raise LLMError(f"The AI model answered with HTTP {resp.status_code}: {message}")
     try:
         content = resp.json()["choices"][0]["message"]["content"] or ""
         data = parse_json_reply(content)

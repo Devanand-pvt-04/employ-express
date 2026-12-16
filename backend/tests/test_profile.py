@@ -460,3 +460,41 @@ def test_prompt_reply_without_json(authed):
     seed(authed)
     r = authed.post("/api/profile/prompt-pack/preview", json={"reply": "Sounds good!"})
     assert r.json()["changes"] == [] and "JSON" in r.json()["errors"][0]
+
+
+def test_json_mode_rejection_uses_failed_generation_or_retries():
+    from app.llm import chat_json
+
+    calls: list = []
+
+    def rejecting(failed):
+        def handler(req):
+            body = json.loads(req.content)
+            calls.append(body)
+            if "response_format" in body:
+                err = {"message": "Failed to validate JSON.", "code": "json_validate_failed"}
+                if failed is not None:
+                    err["failed_generation"] = failed
+                return httpx.Response(400, json={"error": err})
+            content = 'Here:\n```json\n{"facts": []}\n```'
+            return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    gpt = LLMConfig(base_url="https://x/v1", model="openai/gpt-oss-20b", api_key="k")
+    # Rejected output that still parses is used as is.
+    assert chat_json(gpt, "s", "u", client=rejecting('{"ok": 1}')) == {"ok": 1}
+    assert len(calls) == 1 and calls[0]["reasoning_effort"] == "low"
+    # Otherwise one retry without JSON mode.
+    calls.clear()
+    assert chat_json(gpt, "s", "u", client=rejecting("")) == {"facts": []}
+    assert len(calls) == 2 and "response_format" not in calls[1]
+
+
+def test_llm_error_shows_provider_message():
+    def handler(req):
+        return httpx.Response(500, json={"error": {"message": "model overloaded"}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    _, _, warnings, used_ai = resume_parse.parse_resume(RESUME, CONF, client=client)
+    assert not used_ai and "model overloaded" in warnings[0]
