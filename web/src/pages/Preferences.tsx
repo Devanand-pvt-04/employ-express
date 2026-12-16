@@ -4,6 +4,8 @@ import { api, send } from '../api'
 import type { Preferences, Role, User, WorkMode } from '../api'
 import { useAuth } from '../auth'
 import TagInput from '../components/TagInput'
+import Companies from '../discovery/Companies'
+import { useSearchParams } from 'react-router-dom'
 
 const WORK_MODES: { value: WorkMode; label: string }[] = [
   { value: 'remote', label: 'Remote' },
@@ -23,7 +25,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 
 const num = (v: string): number | null => (v === '' ? null : Number(v))
 
-export default function PreferencesPage() {
+function SearchSettings() {
   const { user, setUser } = useAuth()
   const [saved, setSaved] = useState<Preferences | null>(null)
   const [p, setP] = useState<Preferences | null>(null)
@@ -87,17 +89,7 @@ export default function PreferencesPage() {
   }
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Preferences</h1>
-          <p className="muted">
-            Everything the job search filters and scores on. Nothing here is fixed in code: change
-            it whenever your goals change.
-          </p>
-        </div>
-      </div>
-
+    <>
       <Section
         title="Target roles"
         hint="The job titles you want. Synonyms catch the same role under other names, for example SDE or Backend Developer."
@@ -361,6 +353,43 @@ export default function PreferencesPage() {
           {busy ? 'Saving…' : 'Save preferences'}
         </button>
       </div>
+    </>
+  )
+}
+
+export default function PreferencesPage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'companies' ? 'companies' : 'search'
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>Preferences</h1>
+          <p className="muted">
+            Everything the job search filters and scores on, and the companies it watches. Nothing here is fixed in
+            code: change it whenever your goals change.
+          </p>
+        </div>
+      </div>
+      <div className="tabs page-tabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={tab === 'search'}
+          className={tab === 'search' ? 'tab active' : 'tab'}
+          onClick={() => setParams({})}
+        >
+          Search settings
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === 'companies'}
+          className={tab === 'companies' ? 'tab active' : 'tab'}
+          onClick={() => setParams({ tab: 'companies' })}
+        >
+          Companies
+        </button>
+      </div>
+      {tab === 'companies' ? <Companies /> : <SearchSettings />}
     </div>
   )
 }

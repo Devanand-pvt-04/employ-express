@@ -1,12 +1,13 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth'
+import JobsPage from './pages/Jobs'
 import Login from './pages/Login'
 import PreferencesPage from './pages/Preferences'
 import ProfilePage from './pages/Profile'
 import SetupPage from './pages/Setup'
 
 // Screens from later milestones, shown so the shape of the app is visible.
-const LATER = ['Jobs', 'Tracker', 'LinkedIn coach', 'Review']
+const LATER = ['Tracker', 'LinkedIn coach', 'Review']
 
 export default function App() {
   const { user, loading, logout } = useAuth()
@@ -26,6 +27,7 @@ export default function App() {
       <header className="topbar">
         <span className="brand">EmployExpress</span>
         <nav>
+          <NavLink to="/jobs">Jobs</NavLink>
           <NavLink to="/setup">Setup</NavLink>
           <NavLink to="/preferences">Preferences</NavLink>
           <NavLink to="/profile">Profile</NavLink>
@@ -44,6 +46,7 @@ export default function App() {
       </header>
       <main>
         <Routes>
+          <Route path="/jobs" element={<JobsPage />} />
           <Route path="/setup" element={<SetupPage />} />
           <Route path="/preferences" element={<PreferencesPage />} />
           <Route path="/profile" element={<ProfilePage />} />

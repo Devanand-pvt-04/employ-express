@@ -1,0 +1,10 @@
+{"apiVersion": "1", "jobs": [
+  {"id": "a1b2c3d4-1111-4222-8333-444455556666", "title": "SDE II", "location": "Hyderabad",
+   "secondaryLocations": [{"location": "Bengaluru"}], "department": "Engineering",
+   "isListed": true, "isRemote": false, "workplaceType": "OnSite", "employmentType": "FullTime",
+   "descriptionHtml": "<p>Ship things.</p>", "descriptionPlain": "Ship things.",
+   "publishedAt": "2026-12-05T08:00:00.000+00:00",
+   "jobUrl": "https://jobs.ashbyhq.com/zentro/a1b2c3d4-1111-4222-8333-444455556666",
+   "applyUrl": "https://jobs.ashbyhq.com/zentro/a1b2c3d4-1111-4222-8333-444455556666/application"},
+  {"id": "hidden-1", "title": "Secret role", "isListed": false, "location": "Remote"}
+]}

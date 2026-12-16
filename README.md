@@ -8,9 +8,10 @@ model (Groq's free plan by default, or any OpenAI-compatible API), and costs not
 run. There is no server to look after, and nothing runs on your laptop. It never
 logs in to LinkedIn or Naukri and never submits an application for you.
 
-> **Status: Milestone 2 (Profile).** Accounts, Preferences, the Setup checklist, connection tests,
-> resume import, the fact bank, the master resume PDF and the Claude prompt pack work today. Job
-> discovery, matching, tailoring and tracking arrive in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 (Discovery).** Accounts, Preferences, the Setup checklist, connection
+> tests, the fact bank, the master resume PDF, the Claude prompt pack, the company watch list,
+> job alert emails and the Jobs screen work today. Matching, digests, tailoring and tracking
+> arrive in later milestones (see [Roadmap](#roadmap)).
 
 ## Deploy
 
@@ -18,7 +19,7 @@ Follow **[docs/deploy-serverless.md](docs/deploy-serverless.md)**. In short:
 
 1. Create a free Turso database and copy its URL and token.
 2. In Google Cloud Shell: `git clone` this repo, then `bash deploy/cloudrun-deploy.sh`. It deploys
-   the API to Cloud Run (Mumbai) and schedules the nightly backup.
+   the API to Cloud Run (Mumbai) and schedules the nightly backup and the hourly discovery run.
 3. Connect the repo to Cloudflare **Pages**, not Workers (root `web`, build `npm run build`, output `dist`), and set
    `API_ORIGIN` to the Cloud Run address.
 
@@ -32,7 +33,7 @@ tokens and API keys can't be decrypted and you'll need to enter them again.
 | Piece | Where | Cost |
 | --- | --- | --- |
 | API | Google Cloud Run, Mumbai, scales to zero | $0 (free tier) |
-| Scheduled jobs (backup now; polling and digests later) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (3 free jobs) |
+| Scheduled jobs: nightly `backup`, hourly `tick` (discovery now, digests later) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (2 of the 3 free jobs) |
 | Database | Turso (hosted SQLite), 5 GB free | $0 |
 | Web UI | Cloudflare Pages, which also forwards `/api` to Cloud Run | $0 |
 | Nightly backups | Cloudflare R2, 10 GB free | $0 |
@@ -68,6 +69,7 @@ the database. Nothing user-specific is hardcoded.
 | `EE_TIMEZONE` | `Asia/Kolkata` | Timezone for scheduled jobs. |
 | `EE_CRON_SECRET` | empty | Shared secret Cloud Scheduler sends to run scheduled jobs. |
 | `EE_BACKUP_S3_*` | empty | S3-compatible storage (Cloudflare R2) for nightly backups. See the deploy guide. |
+| `EE_DISCOVERY_BUDGET_SECONDS` | `600` | How long one hourly discovery run may work before leaving the rest for the next. |
 
 ## What Milestone 1 includes
 
@@ -89,6 +91,24 @@ All on the **Profile** screen.
 | FB-2 | Fact bank editor: add, edit and delete facts, add achievements under a role or project, mark a fact "still true", and choose what goes in the resume. Each fact shows its source (resume, LinkedIn, you, Claude) and when it was last checked |
 | FB-3 | Master resume PDF built from the fact bank in an ATS-safe single-column layout (Typst, rendered in memory) |
 | FB-4 | Claude prompt pack: your facts, up to 5 target job descriptions and instructions to paste into Claude. Paste Claude's reply back and approve each proposed change; new numbers or skills are flagged so only true facts get in |
+
+## What Milestone 3 includes
+
+On the **Jobs** screen and the **Companies** tab of Preferences.
+
+| Spec ID | What you get |
+| --- | --- |
+| DISC-1 | Company watch list: paste a careers page or job link, or type the name, and the app finds the company's Greenhouse, Lever, Ashby, Workable or SmartRecruiters board |
+| DISC-2 | Watched boards are read once a day through their public job feeds (hourly run, each company at most daily, slower retries when a board fails). New, changed and closed postings are recorded, and each board's health is shown |
+| DISC-3 | Job alert emails in your job inbox are read over IMAP, read-only (they stay unread): LinkedIn, Naukri, Indeed, Wellfound, Instahyre and Cutshort, plus any email with Greenhouse, Lever, Ashby or Workable job links. Forwarded alerts work too. When a card can't be read, the AI model fills in the title and company; alerts that still can't be read are listed on the Jobs screen |
+| DISC-4 | The full description comes from the ATS feed, or from a public job page's structured data where robots.txt allows. LinkedIn, Naukri and Indeed pages are never fetched; those jobs keep the alert snippet and show "Snippet only" |
+| DISC-5 | The same job from several places (an alert and the company's board, say) is one job with all its links, matched on company, title and city |
+| DISC-6 | Companies in your alerts that have a readable board are suggested for the watch list |
+| DISC-7 | Add a job by its link, or paste the description (the AI model reads title and company from it) |
+
+Polling is polite: one request per company per day, a descriptive User-Agent, and no logins
+anywhere. Jobs are shared between accounts on an instance only as postings; each person's
+inbox, alert jobs and statuses are their own.
 
 ## Development
 
@@ -135,15 +155,17 @@ backend/
     resume_parse.py   resume text to draft facts (AI, with a simple fallback)
     resume_pdf.py     master resume PDF via Typst
     prompt_pack.py    Claude prompt pack and reading Claude's reply
-    jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup; digests later)
+    jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup, tick)
+    discovery/        ATS adapters, alert email parsers, JD fetch, dedupe, the hourly run
     backup.py         database dump and restore, upload to object storage
     libsql_dialect.py SQLAlchemy driver for Turso
     setup_steps.py    the setup checklist content
-    routers/          auth, preferences, setup, jobs, profile
+    routers/          auth, preferences, setup, jobs, profile, discovery
   migrations/         Alembic migrations
   tests/
 web/
-  src/pages/          Login, Setup, Preferences, Profile
+  src/pages/          Login, Jobs, Setup, Preferences, Profile
+  src/discovery/      the Companies tab (watch list and suggestions)
   src/profile/        fact bank, import and prompt pack pieces of the Profile screen
   src/components/     TagInput, ConnectionCard
   functions/api/      Cloudflare Pages Function that forwards /api to Cloud Run
@@ -155,8 +177,8 @@ docker-compose.yml    optional local run: api + web (nginx) on a SQLite file
 ## Roadmap
 
 1. **Foundation**: accounts, Preferences, Setup checklist, connection tests, cloud deploy.
-2. **Profile** (this): resume import, fact bank editor, master resume PDF, Claude prompt pack.
-3. **Discovery**: ATS adapters, alert email parsers, dedupe, company watch list.
+2. **Profile**: resume import, fact bank editor, master resume PDF, Claude prompt pack.
+3. **Discovery** (this): ATS adapters, alert email parsers, dedupe, company watch list.
 4. **Matching and digest**: JD parsing, fit score with reasons, jobs inbox, email and Telegram
    digest.
 5. **Tailoring and coach**: tailored resume with fact tracing, keyword gap, LinkedIn coach.

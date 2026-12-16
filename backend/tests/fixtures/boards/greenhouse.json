@@ -1,0 +1,12 @@
+{"jobs": [
+  {"id": 4012345, "title": "Backend Engineer", "updated_at": "2026-12-10T10:00:00-05:00",
+   "first_published": "2026-12-01T09:00:00-05:00",
+   "location": {"name": "Bengaluru, India"},
+   "absolute_url": "https://boards.greenhouse.io/acmelabs/jobs/4012345",
+   "company_name": "Acme Labs",
+   "content": "&lt;p&gt;Build &lt;strong&gt;APIs&lt;/strong&gt; in Python.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;FastAPI&lt;/li&gt;&lt;li&gt;PostgreSQL&lt;/li&gt;&lt;/ul&gt;"},
+  {"id": 4012346, "title": "Frontend Engineer (Remote)", "updated_at": "2026-12-11T10:00:00Z",
+   "location": {"name": "Remote - India"},
+   "absolute_url": "https://boards.greenhouse.io/acmelabs/jobs/4012346",
+   "company_name": "Acme Labs", "content": "&lt;p&gt;React and TypeScript.&lt;/p&gt;"}
+], "meta": {"total": 2}}

@@ -150,3 +150,153 @@ class ResumeContact(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+# --- Discovery (Milestone 3) ---------------------------------------------------------------
+
+ATS_KINDS = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
+JOB_SOURCES = ("ats", "alert_email", "manual", "extension")
+MATCH_STATUSES = ("new", "shown", "saved", "dismissed")
+
+
+class Company(Base):
+    """A company, shared across users (DISC-1). Watching one is per user, see Watch.
+
+    Companies named in alert emails are created too, without an ATS, so their jobs can be
+    deduped and the company suggested for the watch list once an ATS board is found.
+    """
+
+    __tablename__ = "companies"
+    __table_args__ = (UniqueConstraint("ats", "board_token"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    normalized_name: Mapped[str] = mapped_column(String(200), index=True)
+    careers_url: Mapped[str] = mapped_column(String(500), default="")
+    ats: Mapped[str | None] = mapped_column(String(20), default=None)
+    board_token: Mapped[str | None] = mapped_column(String(120), default=None)
+    # When the ATS was last looked for (for companies first seen in alerts).
+    ats_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    next_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    poll_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    poll_message: Mapped[str] = mapped_column(Text, default="")
+    fail_count: Mapped[int] = mapped_column(Integer, default=0)
+    open_jobs: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Watch(Base):
+    """A company on one user's watch list."""
+
+    __tablename__ = "watches"
+    __table_args__ = (UniqueConstraint("user_id", "company_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SuggestionDismissal(Base):
+    """A watch-list suggestion the user turned down (DISC-6). Suggestions themselves are
+    worked out when asked for: companies in the user's alerts that have a supported board."""
+
+    __tablename__ = "suggestion_dismissals"
+    __table_args__ = (UniqueConstraint("user_id", "company_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Job(Base):
+    """One posting, deduped across sources by company, title and location (DISC-5)."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(300))
+    location: Mapped[str] = mapped_column(String(300), default="")
+    work_mode: Mapped[str | None] = mapped_column(String(10), default=None)
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    jd_text: Mapped[str] = mapped_column(Text, default="")
+    # Only the alert snippet is known; the full description couldn't be fetched (DISC-4).
+    partial: Mapped[bool] = mapped_column(Boolean, default=True)
+    jd_fetch_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    jd_parsed: Mapped[dict | None] = mapped_column(JSON, default=None)  # Milestone 4
+    dedupe_key: Mapped[str] = mapped_column(String(400), index=True)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class JobSource(Base):
+    """Where a job was seen: an ATS board, an alert email, a manual add. Many per job."""
+
+    __tablename__ = "job_sources"
+    __table_args__ = (UniqueConstraint("site", "source_ref"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(20))  # ats / alert_email / manual / extension
+    # greenhouse, lever, ... for ATS; linkedin, naukri, ... for alerts; the host for manual adds
+    site: Mapped[str] = mapped_column(String(40))
+    source_ref: Mapped[str] = mapped_column(String(300))  # the site's job id, else the URL
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    # Who saw it, for alert emails and manual adds; empty for ATS boards (shared).
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), default=None, index=True
+    )
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Match(Base):
+    """A job in one user's inbox. Milestone 4 fills in the score and reasons."""
+
+    __tablename__ = "matches"
+    __table_args__ = (UniqueConstraint("user_id", "job_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    via: Mapped[str] = mapped_column(String(20))  # watch / alert_email / manual
+    score: Mapped[int | None] = mapped_column(Integer, default=None)
+    reasons: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(12), default="new")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class MailCursor(Base):
+    """How far the alert reader got in one user's job inbox (DISC-3)."""
+
+    __tablename__ = "mail_cursors"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    uidvalidity: Mapped[int | None] = mapped_column(Integer, default=None)
+    last_uid: Mapped[int] = mapped_column(Integer, default=0)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    last_message: Mapped[str] = mapped_column(Text, default="")
+    emails_read: Mapped[int] = mapped_column(Integer, default=0)
+    alerts_parsed: Mapped[int] = mapped_column(Integer, default=0)
+    jobs_found: Mapped[int] = mapped_column(Integer, default=0)
+    # Alert emails whose jobs couldn't be read, newest first: [{"subject","from","at"}]
+    unparsed: Mapped[list] = mapped_column(JSON, default=list)

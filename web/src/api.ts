@@ -169,3 +169,75 @@ export type ProposedChange = {
 }
 
 export type PromptReplyPreview = { changes: ProposedChange[]; errors: string[] }
+
+// --- discovery (Milestone 3) ---
+
+export type AtsKind = 'greenhouse' | 'lever' | 'ashby' | 'workable' | 'smartrecruiters'
+
+export type WatchedCompany = {
+  id: number
+  name: string
+  careers_url: string
+  ats: AtsKind | null
+  ats_label: string | null
+  board_token: string | null
+  board_url: string | null
+  last_polled_at: string | null
+  next_poll_at: string | null
+  poll_ok: boolean | null
+  poll_message: string
+  open_jobs: number
+}
+
+export type WatchResult = { company: WatchedCompany; message: string; new_jobs: number }
+export type Suggestion = { company: WatchedCompany; alert_jobs: number }
+
+export type MatchStatus = 'new' | 'shown' | 'saved' | 'dismissed'
+export type JobSource = { source: string; site: string; label: string; url: string }
+
+export type JobItem = {
+  id: number
+  title: string
+  company: string
+  company_id: number
+  location: string
+  work_mode: WorkMode | null
+  url: string
+  partial: boolean
+  posted_at: string | null
+  first_seen: string
+  changed_at: string | null
+  closed_at: string | null
+  status: MatchStatus
+  via: string
+  sources: JobSource[]
+}
+
+export type JobDetail = JobItem & { jd_text: string }
+export type JobPage = { items: JobItem[]; total: number }
+
+export type DiscoveryStatus = {
+  inbox: {
+    configured: boolean
+    last_run_at: string | null
+    last_ok: boolean | null
+    last_message: string
+    emails_read: number
+    alerts_parsed: number
+    jobs_found: number
+    unparsed: { subject: string; from: string; at: string }[]
+  }
+  adapters: { ats: AtsKind; label: string; companies: number; failing: number; last_polled_at: string | null }[]
+  ai_available: boolean
+}
+
+/** "3 h ago", "2 days ago": for times the server sends in UTC ISO format. */
+export function ago(iso: string | null): string {
+  if (!iso) return 'never'
+  const t = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z').getTime()
+  const s = Math.max(0, (Date.now() - t) / 1000)
+  if (s < 90) return 'just now'
+  if (s < 5400) return `${Math.round(s / 60)} min ago`
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} days ago`
+}

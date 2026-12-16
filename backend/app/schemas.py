@@ -390,3 +390,133 @@ class ApplyResult(BaseModel):
     added: int = 0
     updated: int = 0
     deleted: int = 0
+
+
+# --- discovery (Milestone 3) ---------------------------------------------------------------
+
+MatchStatus = Literal["new", "shown", "saved", "dismissed"]
+
+
+class WatchIn(BaseModel):
+    name: str = Field(default="", max_length=200)
+    careers_url: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _one(self):
+        self.name, self.careers_url = self.name.strip(), self.careers_url.strip()
+        if not self.name and not self.careers_url:
+            raise ValueError("Give the company's name or its careers page link")
+        if self.careers_url and not re.match(r"^https?://", self.careers_url):
+            self.careers_url = "https://" + self.careers_url
+        return self
+
+
+class CompanyOut(BaseModel):
+    id: int
+    name: str
+    careers_url: str
+    ats: str | None
+    ats_label: str | None
+    board_token: str | None
+    board_url: str | None
+    last_polled_at: datetime | None
+    next_poll_at: datetime | None
+    poll_ok: bool | None
+    poll_message: str
+    open_jobs: int
+
+
+class WatchResult(BaseModel):
+    company: CompanyOut
+    message: str
+    new_jobs: int = 0
+
+
+class SuggestionOut(BaseModel):
+    company: CompanyOut
+    alert_jobs: int
+
+
+class JobSourceOut(BaseModel):
+    source: str
+    site: str
+    label: str
+    url: str
+
+
+class JobOut(BaseModel):
+    id: int
+    title: str
+    company: str
+    company_id: int
+    location: str
+    work_mode: str | None
+    url: str
+    partial: bool
+    posted_at: datetime | None
+    first_seen: datetime
+    changed_at: datetime | None
+    closed_at: datetime | None
+    status: MatchStatus
+    via: str
+    sources: list[JobSourceOut]
+
+
+class JobDetail(JobOut):
+    jd_text: str
+
+
+class JobPage(BaseModel):
+    items: list[JobOut]
+    total: int
+
+
+class JobStatusIn(BaseModel):
+    status: MatchStatus
+
+
+class ManualJobIn(BaseModel):
+    url: str = Field(default="", max_length=1000)
+    title: str = Field(default="", max_length=300)
+    company: str = Field(default="", max_length=200)
+    location: str = Field(default="", max_length=300)
+    jd_text: str = Field(default="", max_length=60000)
+
+    @model_validator(mode="after")
+    def _some(self):
+        self.url = self.url.strip()
+        if self.url and not re.match(r"^https?://", self.url):
+            self.url = "https://" + self.url
+        if not self.url and not self.jd_text.strip():
+            raise ValueError("Paste the job's link or its description")
+        return self
+
+
+class AdapterHealth(BaseModel):
+    ats: str
+    label: str
+    companies: int
+    failing: int
+    last_polled_at: datetime | None
+
+
+class InboxStatus(BaseModel):
+    configured: bool
+    last_run_at: datetime | None
+    last_ok: bool | None
+    last_message: str
+    emails_read: int
+    alerts_parsed: int
+    jobs_found: int
+    unparsed: list[dict]
+
+
+class DiscoveryStatus(BaseModel):
+    inbox: InboxStatus
+    adapters: list[AdapterHealth]
+    ai_available: bool
+
+
+class RunResult(BaseModel):
+    message: str
+    new_jobs: int

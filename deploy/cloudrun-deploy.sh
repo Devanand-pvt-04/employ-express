@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploy (or update) the EmployExpress API on Google Cloud Run, plus its nightly backup on
-# Cloud Scheduler. Run it from the repo root in Google Cloud Shell, which already has gcloud:
+# Deploy (or update) the EmployExpress API on Google Cloud Run, plus its two Cloud Scheduler
+# jobs: the nightly backup and the hourly discovery run. Run it from the repo root in Google Cloud Shell, which already has gcloud:
 #
 #   bash deploy/cloudrun-deploy.sh
 #
@@ -10,7 +10,6 @@ set -euo pipefail
 
 REGION="${EE_REGION:-asia-south1}"   # Mumbai
 SERVICE=employexpress-api
-JOB=employexpress-backup
 ENV_FILE=.env.cloud
 
 PROJECT="$(gcloud config get-value project 2>/dev/null || true)"
@@ -109,22 +108,30 @@ gcloud artifacts repositories set-cleanup-policies cloud-run-source-deploy \
   --location "$REGION" --policy "$policy" --no-dry-run --quiet ||
   echo "Note: couldn't set the image cleanup policy; delete old images by hand if storage grows."
 
-# Nightly backup at 03:00 IST. Cloud Scheduler gives 3 jobs free per billing account.
+# Cloud Scheduler gives 3 jobs free per billing account; EmployExpress uses two.
 CRON_SECRET="$(grep '^EE_CRON_SECRET=' "$ENV_FILE" | cut -d= -f2-)"
-if gcloud scheduler jobs describe "$JOB" --location "$REGION" >/dev/null 2>&1; then
-  verb=update
-  header_flag=--update-headers
-else
-  verb=create
-  header_flag=--headers
-fi
-gcloud scheduler jobs "$verb" http "$JOB" \
-  --location "$REGION" \
-  --schedule "0 3 * * *" --time-zone "Asia/Kolkata" \
-  --uri "$URL/api/jobs/backup" --http-method POST \
-  "$header_flag" "X-EE-Cron-Secret=$CRON_SECRET" \
-  --attempt-deadline 600s \
-  --quiet
+schedule_job() {  # name, cron schedule, job path, attempt deadline
+  local name="$1" schedule="$2" path="$3" deadline="$4" verb header_flag
+  if gcloud scheduler jobs describe "$name" --location "$REGION" >/dev/null 2>&1; then
+    verb=update
+    header_flag=--update-headers
+  else
+    verb=create
+    header_flag=--headers
+  fi
+  gcloud scheduler jobs "$verb" http "$name" \
+    --location "$REGION" \
+    --schedule "$schedule" --time-zone "Asia/Kolkata" \
+    --uri "$URL/api/jobs/$path" --http-method POST \
+    "$header_flag" "X-EE-Cron-Secret=$CRON_SECRET" \
+    --attempt-deadline "$deadline" \
+    --quiet
+}
+# Nightly backup at 03:00 IST.
+schedule_job employexpress-backup "0 3 * * *" backup 600s
+# Hourly discovery: alert emails, watched companies that are due (each once a day), job
+# descriptions. Each run stops after EE_DISCOVERY_BUDGET_SECONDS (600) and leaves the rest.
+schedule_job employexpress-tick "5 * * * *" tick 900s
 
 echo
 echo "API is live at $URL  (check $URL/api/health)"

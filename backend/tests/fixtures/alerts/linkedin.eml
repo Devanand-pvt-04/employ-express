@@ -1,0 +1,39 @@
+From: LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>
+To: deva.jobs@example.com
+Subject: "backend engineer": Acme Labs - Backend Engineer and more
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=UTF-8
+
+Your job alert for backend engineer in Bengaluru
+New jobs match your preferences.
+
+Backend Engineer
+Acme Labs
+Bengaluru, Karnataka, India
+View job: https://www.linkedin.com/comm/jobs/view/3912345678/?trackingId=abc%3D%3D&refId=x
+
+---------------------------------------------------------
+
+Software Engineer II, Payments
+Paytrail Technologies Pvt Ltd
+Hybrid
+View job: https://www.linkedin.com/comm/jobs/view/3998765432/?trackingId=def
+
+---------------------------------------------------------
+
+See all jobs: https://www.linkedin.com/comm/jobs/search?keywords=backend
+--b1
+Content-Type: text/html; charset=UTF-8
+
+<html><body><table>
+<tr><td><a href="https://www.linkedin.com/comm/jobs/view/3912345678/?trackingId=abc"><img alt="Acme Labs" src="x.png"></a></td>
+<td><a href="https://www.linkedin.com/comm/jobs/view/3912345678/?trackingId=abc">Backend Engineer</a>
+<p>Acme Labs &middot; Bengaluru, Karnataka, India</p><p>Actively recruiting</p></td></tr>
+<tr><td><a href="https://www.linkedin.com/comm/jobs/view/3998765432/?trackingId=def"><img alt="Paytrail"></a></td>
+<td><a href="https://www.linkedin.com/comm/jobs/view/3998765432/?trackingId=def">Software Engineer II, Payments</a>
+<p>Paytrail Technologies Pvt Ltd &middot; Bengaluru (Hybrid)</p><p>3 connections</p></td></tr>
+</table><a href="https://www.linkedin.com/comm/jobs/search?keywords=backend">See all jobs</a></body></html>
+--b1--

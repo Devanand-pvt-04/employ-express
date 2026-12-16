@@ -22,6 +22,7 @@ dependencies = [
     "pypdf>=5.0",  # read resume PDFs
     "python-docx>=1.1",  # read resume .docx files
     "typst>=0.13",  # render the resume PDF in-process
+    "beautifulsoup4>=4.12",  # read job alert emails and job pages
 ]
 
 [project.optional-dependencies]
@@ -51,3 +52,4 @@ extend-immutable-calls = [
 
 [tool.ruff.lint.per-file-ignores]
 "migrations/*" = ["E501"]
+"tests/test_discovery.py" = ["E501"]  # tables of long URLs

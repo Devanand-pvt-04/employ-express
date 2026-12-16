@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     backup_s3_access_key: str = ""
     backup_s3_secret_key: str = ""
 
+    # How long one discovery run (the hourly `tick` job) may work, in seconds. Keep it under the
+    # Cloud Run request timeout (900 s) and the Cloud Scheduler attempt deadline.
+    discovery_budget_seconds: float = 600.0
+
     # Network timeout for connection tests, in seconds.
     connection_timeout: float = 10.0
     # Timeout for AI model calls such as reading a resume, in seconds.
