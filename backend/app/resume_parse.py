@@ -236,8 +236,9 @@ def parse_resume(text: str, conf: LLMConfig | None, timeout: float = 90.0, clien
             contact, facts, warnings = parse_with_ai(text, conf, timeout, client)
             return contact, facts, warnings, True
         except LLMError as exc:
-            contact, facts, warnings = parse_simple(text)
-            return contact, facts, [f"{exc} Used the simple reader instead.", *warnings], False
+            contact, facts, _ = parse_simple(text)
+            note = f"{exc} Used the simple reader instead, so check each item before saving."
+            return contact, facts, [note], False
     contact, facts, _ = parse_simple(text)
     warnings = [
         "No AI model is set up (Setup screen), so the simple reader was used. The draft is "
