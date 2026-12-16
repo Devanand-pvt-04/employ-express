@@ -587,8 +587,10 @@ def run_now(
     settings: Settings = Depends(get_settings),
 ):
     """Check the inbox and any due companies now, instead of waiting for the hourly run."""
-    last = _last_run.get(user.id, 0.0)
-    if time.monotonic() - last < RUN_EVERY_S:
+    # No entry means never run. (A default of 0 would refuse the first run on a machine that
+    # booted under 2 minutes ago, since the monotonic clock starts near 0 at boot.)
+    last = _last_run.get(user.id)
+    if last is not None and time.monotonic() - last < RUN_EVERY_S:
         raise HTTPException(429, "Checked less than 2 minutes ago. Try again shortly.")
     _last_run[user.id] = time.monotonic()
     before = db.scalar(select(func.count()).select_from(Match).where(Match.user_id == user.id))

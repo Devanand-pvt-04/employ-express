@@ -633,11 +633,18 @@ def test_dismissed_suggestion_stays_hidden(client, db_session_factory, boards):
 
 
 def test_run_now_and_tick(authed, boards, monkeypatch, settings, db_session_factory):
+    import time
+
+    real_monotonic = time.monotonic
+    discovery_router._last_run.clear()  # user ids repeat across tests
+    # The first run works even right after the machine boots (monotonic clock near 0).
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
     authed.post("/api/discovery/companies", json={"careers_url": "jobs.lever.co/paytrail"})
     r = authed.post("/api/discovery/run")
     assert r.status_code == 200 and r.json()["new_jobs"] == 0
     assert authed.post("/api/discovery/run").status_code == 429
     discovery_router._last_run.clear()
+    monkeypatch.setattr(time, "monotonic", real_monotonic)
 
     import app.db
 
