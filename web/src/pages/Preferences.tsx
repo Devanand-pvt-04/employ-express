@@ -202,6 +202,48 @@ function SearchSettings() {
         </fieldset>
       </Section>
 
+      <Section
+        title="Finding jobs on its own"
+        hint="Beyond your watch list and alert emails, the app can go looking: it searches job sites with your target roles and locations once a day, and reads the job boards of companies it comes across, keeping only postings whose title fits a target role and that your filters don't rule out. It needs at least one target role."
+      >
+        <fieldset className="checks">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.discover_search}
+              onChange={(e) => set('discover_search', e.target.checked)}
+            />
+            Search job sites daily (Himalayas for remote jobs; Adzuna and Jooble with a free key from Setup)
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.discover_explore}
+              onChange={(e) => set('discover_explore', e.target.checked)}
+            />
+            Explore the boards of companies found in alerts, searches and other people's watch lists
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.discover_startups}
+              disabled={!p.discover_explore}
+              onChange={(e) => set('discover_startups', e.target.checked)}
+            />
+            Add hiring startups in my country (from Y Combinator's public list) to the companies explored
+          </label>
+        </fieldset>
+        <label className="narrow">
+          Country to search in (two-letter code)
+          <input
+            value={p.search_country}
+            maxLength={2}
+            placeholder="in"
+            onChange={(e) => set('search_country', e.target.value.toLowerCase())}
+          />
+        </label>
+      </Section>
+
       <Section title="Notice period and pay" hint="Used to pre-fill applications later. Stays on this machine.">
         <div className="row">
           <label>

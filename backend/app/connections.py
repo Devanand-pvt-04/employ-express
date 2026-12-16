@@ -1,4 +1,4 @@
-"""Connection tests for IMAP, SMTP, Telegram and the hosted LLM (SET-3).
+"""Connection tests for IMAP, SMTP, Telegram, the hosted LLM and job-search APIs (SET-3).
 
 Each tester takes the non-secret settings plus the decrypted secret and returns a
 CheckResult whose message says, in plain words, what to fix.
@@ -19,6 +19,9 @@ DEFAULTS: dict[str, dict] = {
     "smtp": {"host": "smtp.gmail.com", "port": 465, "username": "", "from_name": "EmployExpress"},
     "telegram": {"chat_id": ""},
     "llm": {"base_url": "", "model": ""},  # filled from instance settings when empty
+    # Job-search APIs for proactive discovery (DISC-8). Both optional.
+    "adzuna": {"app_id": ""},
+    "jooble": {"host": "jooble.org"},
 }
 
 ALLOWED_FIELDS: dict[str, set[str]] = {k: set(v) for k, v in DEFAULTS.items()}
@@ -28,6 +31,8 @@ SECRET_LABEL = {
     "smtp": "app password",
     "telegram": "bot token",
     "llm": "API key",
+    "adzuna": "app key",
+    "jooble": "API key",
 }
 
 
@@ -332,3 +337,37 @@ def test_llm(
     finally:
         if own:
             client.close()
+
+
+def test_job_search(
+    kind: str, settings: dict, secret: str | None, timeout: float, country: str = "in",
+    client: httpx.Client | None = None,
+) -> CheckResult:  # fmt: skip
+    """Run one small search with the key, which uses one request of the day's allowance."""
+    from app.discovery import feeds
+
+    if kind == "adzuna":
+        app_id = str(settings.get("app_id") or "").strip()
+        if err := _missing({"app ID": app_id, "app key": secret}):
+            return err
+    elif err := _missing({"API key": secret}):
+        return err
+    own = client is None
+    client = client or httpx.Client(timeout=timeout, follow_redirects=True)
+    q = feeds.Query("software engineer", "", country)
+    try:
+        if kind == "adzuna":
+            jobs = feeds.adzuna_search(q, app_id, secret or "", client)
+        else:
+            jobs = feeds.jooble_search(q, secret or "", str(settings.get("host") or ""), client)
+    except feeds.FeedError as exc:
+        return CheckResult(ok=False, message=str(exc))
+    finally:
+        if own:
+            client.close()
+    name = "Adzuna" if kind == "adzuna" else "Jooble"
+    return CheckResult(
+        ok=True,
+        message=f"{name} key works: a test search found {len(jobs)} jobs. The app searches it "
+        "once a day with your target roles and locations.",
+    )

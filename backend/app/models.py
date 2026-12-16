@@ -64,6 +64,17 @@ class Preference(Base):
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_telegram: Mapped[bool] = mapped_column(Boolean, default=True)
     ghosted_after_days: Mapped[int] = mapped_column(Integer, default=21)
+    # Proactive discovery: jobs the app goes looking for, beyond the watch list and alerts.
+    # Search job sites (Adzuna, Jooble, Himalayas) for the target roles in the locations.
+    discover_search: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Read the boards of companies the app came across, not only the watched ones, and keep
+    # the postings that fit the target roles.
+    discover_explore: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Add hiring startups from public startup lists (Y Combinator's) in the user's regions to
+    # the companies explored.
+    discover_startups: Mapped[bool] = mapped_column(Boolean, default=True)
+    # ISO country code that job-site searches are run in.
+    search_country: Mapped[str] = mapped_column(String(2), default="in")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -166,7 +177,7 @@ class ResumeContact(Base):
 # --- Discovery (Milestone 3) ---------------------------------------------------------------
 
 ATS_KINDS = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
-JOB_SOURCES = ("ats", "alert_email", "manual", "extension")
+JOB_SOURCES = ("ats", "alert_email", "manual", "extension", "search")
 MATCH_STATUSES = ("new", "shown", "saved", "dismissed")
 
 
@@ -194,6 +205,8 @@ class Company(Base):
     poll_message: Mapped[str] = mapped_column(Text, default="")
     fail_count: Mapped[int] = mapped_column(Integer, default=0)
     open_jobs: Mapped[int] = mapped_column(Integer, default=0)
+    # How the app first came across it, when nobody added it: alert / search / startups.
+    found_via: Mapped[str] = mapped_column(String(20), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -299,7 +312,8 @@ class Match(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
-    via: Mapped[str] = mapped_column(String(20))  # watch / alert_email / manual
+    # watch / alert_email / manual / search (a job-site search) / explore (a board the app found)
+    via: Mapped[str] = mapped_column(String(20))
     score: Mapped[int | None] = mapped_column(Integer, default=None)
     # [{"good": true, "text": "Matches 5 of 6 required skills: ..."}]
     reasons: Mapped[list] = mapped_column(JSON, default=list)
@@ -357,3 +371,25 @@ class MatchState(Base):
     digest_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     digest_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)
     digest_message: Mapped[str] = mapped_column(Text, default="")
+
+
+# --- Proactive discovery ---------------------------------------------------------------------
+
+
+class SourceState(Base):
+    """One user's runs of one proactive source: a job-site search or the startup list."""
+
+    __tablename__ = "source_states"
+    __table_args__ = (UniqueConstraint("user_id", "source"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(20))  # adzuna / jooble / himalayas / startups
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    last_message: Mapped[str] = mapped_column(Text, default="")
+    fail_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Totals over every run: results read, and jobs that joined the inbox.
+    results: Mapped[int] = mapped_column(Integer, default=0)
+    added: Mapped[int] = mapped_column(Integer, default=0)

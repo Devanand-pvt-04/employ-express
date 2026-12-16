@@ -1,0 +1,34 @@
+{
+  "comments": "",
+  "updatedAt": 1765800000,
+  "offset": 0,
+  "limit": 20,
+  "totalCount": 2,
+  "jobs": [
+    {
+      "title": "Backend Engineer",
+      "excerpt": "Build our APIs in Python.",
+      "companyName": "Zentro",
+      "companySlug": "zentro",
+      "employmentType": "Full Time",
+      "seniority": ["Mid-level"],
+      "locationRestrictions": ["India"],
+      "timezoneRestrictions": [5.5],
+      "categories": ["Backend"],
+      "description": "<p>We build developer tools. You will write Python and Go services. 1-3 years of experience.</p>",
+      "pubDate": 1765790000,
+      "expiryDate": 1770000000,
+      "applicationLink": "https://jobs.ashbyhq.com/zentro/7c6f2a51-1111-4f0e-9e7b-000000000001",
+      "guid": "https://himalayas.app/companies/zentro/jobs/backend-engineer-1"
+    },
+    {
+      "title": "Product Designer",
+      "excerpt": "Design things.",
+      "companyName": "Pixelly",
+      "description": "<p>Figma.</p>",
+      "pubDate": 1765790000,
+      "applicationLink": "https://pixelly.example/jobs/1",
+      "guid": "https://himalayas.app/companies/pixelly/jobs/product-designer"
+    }
+  ]
+}

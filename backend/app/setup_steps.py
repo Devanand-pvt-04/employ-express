@@ -207,5 +207,42 @@ STEPS: list[Step] = [
     ),
 ]
 
+STEPS += [
+    # --- Job sites the app searches (DISC-8) ------------------------------------------------
+    Step(
+        key="adzuna_key",
+        group="Job sites the app searches",
+        title="Get a free Adzuna API key",
+        why="Adzuna gathers jobs from thousands of Indian career sites and job boards. With a "
+        "key, the app searches it once a day for your target roles in your locations, with no "
+        "alert emails needed.",
+        how_to=[
+            "Register on the Adzuna developer site with the job Gmail. It's free and needs no "
+            "card.",
+            "Open your dashboard's API access details and copy the app ID and the app key.",
+            "Paste both in the Adzuna section on this page and press Save and test.",
+        ],
+        links=[{"label": "Adzuna developer sign-up", "url": "https://developer.adzuna.com/signup"}],
+        optional=True,
+        auto="adzuna",
+    ),
+    Step(
+        key="jooble_key",
+        group="Job sites the app searches",
+        title="Get a free Jooble API key",
+        why="Jooble is another large job aggregator. Its free key allows 100 searches a day; "
+        "the app uses a few.",
+        how_to=[
+            "Open Jooble's API page for your country (in.jooble.org for India) and send the "
+            "short form with the job Gmail. The key arrives by email.",
+            "Paste it in the Jooble section on this page. Keep the site as jooble.org unless "
+            "the email says to use your country's site.",
+        ],
+        links=[{"label": "Jooble API (India)", "url": "https://in.jooble.org/api/about"}],
+        optional=True,
+        auto="jooble",
+    ),
+]
+
 STEPS_BY_KEY = {s.key: s for s in STEPS}
 AUTO_STEP_FOR_KIND = {s.auto: s.key for s in STEPS if s.auto}

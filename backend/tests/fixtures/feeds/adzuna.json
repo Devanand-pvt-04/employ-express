@@ -1,0 +1,37 @@
+{
+  "__CLASS__": "Adzuna::API::Response::JobSearchResults",
+  "count": 3,
+  "results": [
+    {
+      "__CLASS__": "Adzuna::API::Response::Job",
+      "id": "4930115521",
+      "title": "<strong>Backend</strong> Developer (Python)",
+      "description": "We are hiring a backend developer with 1-3 years of experience in Python, FastAPI and PostgreSQL to build payment APIs…",
+      "created": "2026-12-15T09:12:44Z",
+      "redirect_url": "https://www.adzuna.in/land/ad/4930115521?se=abc",
+      "location": {"display_name": "Bengaluru, Karnataka", "area": ["India", "Karnataka", "Bengaluru"]},
+      "company": {"display_name": "Finlo Payments Pvt Ltd"},
+      "contract_time": "full_time"
+    },
+    {
+      "__CLASS__": "Adzuna::API::Response::Job",
+      "id": "4930115522",
+      "title": "Senior Sales Manager",
+      "description": "Lead our enterprise sales team…",
+      "created": "2026-12-15T08:00:00Z",
+      "redirect_url": "https://www.adzuna.in/land/ad/4930115522",
+      "location": {"display_name": "Bengaluru, Karnataka"},
+      "company": {"display_name": "Somecorp"}
+    },
+    {
+      "__CLASS__": "Adzuna::API::Response::Job",
+      "id": "4930115523",
+      "title": "Backend Engineer",
+      "description": "Backend engineer for our logistics platform. Java, Spring Boot.",
+      "created": "2026-12-14T10:00:00Z",
+      "redirect_url": "https://jobs.lever.co/paytrail/5ac21346-8e0c-4494-8e7a-3eb92ff77902",
+      "location": {"display_name": "Bengaluru, Karnataka"},
+      "company": {"display_name": "Paytrail"}
+    }
+  ]
+}

@@ -46,6 +46,20 @@ const CONFIG: Record<
     ],
     secret: { label: 'API key', placeholder: 'gsk_…' },
   },
+  adzuna: {
+    title: 'Adzuna job search (optional)',
+    blurb:
+      'A free key lets the app search Adzuna once a day for your target roles in your locations. ' +
+      'Get one at developer.adzuna.com.',
+    fields: [{ key: 'app_id', label: 'App ID' }],
+    secret: { label: 'App key', placeholder: '32-character app key' },
+  },
+  jooble: {
+    title: 'Jooble job search (optional)',
+    blurb: 'A free key (100 searches a day) lets the app search Jooble daily too. Request one from Jooble\'s API page.',
+    fields: [{ key: 'host', label: 'Site', placeholder: 'jooble.org' }],
+    secret: { label: 'API key', placeholder: 'Key from Jooble\'s email' },
+  },
 }
 
 type Props = { conn: Connection; onChange: (c: Connection) => void; onTested: () => void }

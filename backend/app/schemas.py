@@ -102,6 +102,15 @@ class PreferencesIn(BaseModel):
     notify_email: bool = True
     notify_telegram: bool = True
     ghosted_after_days: int = Field(default=21, ge=1, le=180)
+    discover_search: bool = True
+    discover_explore: bool = True
+    discover_startups: bool = True
+    search_country: str = Field(default="in", pattern=r"^[A-Za-z]{2}$")
+
+    @field_validator("search_country")
+    @classmethod
+    def _country(cls, v: str) -> str:
+        return v.lower()
 
     @field_validator(
         "stacks", "locations", "include_keywords", "exclude_keywords", "excluded_companies"
@@ -161,7 +170,7 @@ class SetupStepUpdate(BaseModel):
 
 # --- connections -------------------------------------------------------------
 
-ConnectionKind = Literal["imap", "smtp", "telegram", "llm"]
+ConnectionKind = Literal["imap", "smtp", "telegram", "llm", "adzuna", "jooble"]
 
 
 class ConnectionIn(BaseModel):
@@ -434,7 +443,8 @@ class WatchResult(BaseModel):
 
 class SuggestionOut(BaseModel):
     company: CompanyOut
-    alert_jobs: int
+    alert_jobs: int  # jobs of yours there: from alerts, searches and exploring
+    found_via: str = ""  # alert / search / startups / explore
 
 
 class JobSourceOut(BaseModel):
@@ -516,10 +526,36 @@ class InboxStatus(BaseModel):
     unparsed: list[dict]
 
 
+class SourceHealth(BaseModel):
+    """One proactive source for one user (DISC-8 to DISC-10)."""
+
+    source: str
+    label: str
+    enabled: bool
+    needs_key: bool
+    has_key: bool
+    last_run_at: datetime | None
+    next_run_at: datetime | None
+    last_ok: bool | None
+    last_message: str
+    results: int
+    added: int
+
+
+class ExploreHealth(BaseModel):
+    enabled: bool
+    companies: int  # boards the app reads that you don't watch
+    startups_listed: int  # companies from the startup list
+    startups_with_board: int
+    jobs: int  # jobs in your inbox from searches and exploring
+
+
 class DiscoveryStatus(BaseModel):
     inbox: InboxStatus
     adapters: list[AdapterHealth]
     ai_available: bool
+    sources: list[SourceHealth] = []
+    explore: ExploreHealth | None = None
 
 
 class RunResult(BaseModel):

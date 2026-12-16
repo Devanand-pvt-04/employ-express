@@ -1,6 +1,7 @@
 """Polite HTTP for discovery: a descriptive User-Agent, short timeouts and robots.txt checks."""
 
 import logging
+import re
 from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
@@ -13,12 +14,31 @@ USER_AGENT = (
 )
 ROBOTS_AGENT = "EmployExpress"
 
+# Sites that police bots. The app never requests their pages, not even through a redirect from
+# a job-search site's link.
+NEVER_FETCH = ("linkedin.com", "naukri.com", "indeed.com", "indeed.co.in")
+
+
+def never_fetch(url: str) -> bool:
+    host = re.sub(r"^https?://", "", url or "").split("/")[0].split(":")[0].lower()
+    return any(host == d or host.endswith("." + d) for d in NEVER_FETCH)
+
+
+class Refused(httpx.RequestError):
+    """A request to a site the app never reads."""
+
+
+def _guard(request: httpx.Request) -> None:
+    if never_fetch(str(request.url)):
+        raise Refused(f"{request.url.host} is never read by the app", request=request)
+
 
 def make_client(timeout: float = 20.0) -> httpx.Client:
     return httpx.Client(
         timeout=timeout,
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json, text/html;q=0.9"},
+        event_hooks={"request": [_guard]},
     )
 
 
