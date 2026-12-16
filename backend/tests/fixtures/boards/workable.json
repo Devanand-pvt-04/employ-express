@@ -1,0 +1,8 @@
+{"name": "Kitebox", "description": "", "jobs": [
+  {"title": "Python Developer", "shortcode": "AB12CD34EF", "code": "", "employment_type": "Full-time",
+   "telecommuting": true, "department": "Tech", "url": "https://apply.workable.com/j/AB12CD34EF",
+   "shortlink": "https://apply.workable.com/j/AB12CD34EF", "published_on": "2026-12-02",
+   "created_at": "2026-12-01", "country": "India", "city": "Chennai", "state": "Tamil Nadu",
+   "locations": [{"country": "India", "countryCode": "IN", "city": "Chennai", "region": "Tamil Nadu", "hidden": false}],
+   "description": "<p>Django and Celery.</p>"}
+]}
