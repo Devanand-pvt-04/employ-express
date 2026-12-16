@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.discovery.run import Budget
+from app.matching import run as matching
 from app.models import Preference, User
 from app.schemas import PreferencesIn, PreferencesOut
 from app.security import current_user
@@ -31,5 +33,8 @@ def put_preferences(
     for field, value in body.model_dump(mode="json").items():
         setattr(pref, field, value)
     db.commit()
+    # Rescore with the new settings now, so the inbox reflects them; whatever doesn't fit in
+    # the time is scored by the next hourly run.
+    matching.score_user(db, user.id, Budget(15))
     db.refresh(pref)
     return pref

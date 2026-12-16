@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     # Cloud Run request timeout (900 s) and the Cloud Scheduler attempt deadline.
     discovery_budget_seconds: float = 600.0
 
+    # Matching (the second part of `tick`): how long it may work, in seconds, and how many job
+    # descriptions the AI model reads per run for each API key. Groq's free plan allows about
+    # 200K tokens a day per model; one reading takes about 2.5K, and resume and alert reading
+    # need some too, so 3 an hour (72 a day) leaves room. Jobs not read yet are scored on
+    # keywords.
+    match_budget_seconds: float = 150.0
+    match_ai_per_run: int = 3
+
+    # The web UI's address (the Pages site), linked from digests. Optional.
+    app_url: str = ""
+
     # Network timeout for connection tests, in seconds.
     connection_timeout: float = 10.0
     # Timeout for AI model calls such as reading a resume, in seconds.

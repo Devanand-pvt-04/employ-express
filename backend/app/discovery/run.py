@@ -419,7 +419,7 @@ def run(
 
 
 def tick() -> dict:
-    """The hourly scheduled job. Milestone 4 adds the digests here."""
+    """The discovery part of the hourly scheduled job (see app/tick.py)."""
     from app.db import SessionLocal
 
     settings = get_settings()

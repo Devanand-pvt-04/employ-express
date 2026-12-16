@@ -66,7 +66,8 @@ everyone), then:
 - keeps only the two newest container images so storage stays free,
 - creates two Cloud Scheduler jobs: `employexpress-backup` at 03:00 IST every night, and
   `employexpress-tick` at five past every hour, which reads job alert emails, checks watched
-  companies that are due (each at most once a day) and fetches job descriptions.
+  companies that are due (each at most once a day), fetches job descriptions, scores new jobs
+  and sends each person's daily digest after their digest time.
 
 It prints the API's address, like `https://employexpress-api-xxxxx-el.a.run.app`. Open
 `<that address>/api/health` and you should see `{"status":"ok"}`.
@@ -176,8 +177,8 @@ page) is quicker.
   The UI updates by itself on every push to `main`. Database migrations run when the API starts.
 - **Logs:** Cloud Run > `employexpress-api` > Logs.
 - **Job history:** Cloud Scheduler shows each run's result. A `tick` run's response lists how
-  many emails it read, companies it checked and jobs it found. **Force run** on
-  `employexpress-tick` runs discovery right away (the **Check now** button on the Jobs screen
+  many emails it read, companies it checked, jobs it found and scored, and digests it sent.
+  **Force run** on `employexpress-tick` runs it all right away (the **Check now** button on the Jobs screen
   does the same for your own account).
 - **Usage:** Cloud Run's Metrics tab, Turso's Usage page and the Cloudflare dashboard. All three
   sit far below their free limits for a handful of users.

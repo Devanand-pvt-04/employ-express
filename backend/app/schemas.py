@@ -460,10 +460,15 @@ class JobOut(BaseModel):
     status: MatchStatus
     via: str
     sources: list[JobSourceOut]
+    score: int | None = None
+    score_source: str | None = None  # ai / keywords
+    filtered: bool = False
+    reasons: list[dict] = Field(default_factory=list)
 
 
 class JobDetail(JobOut):
     jd_text: str
+    parsed: dict | None = None
 
 
 class JobPage(BaseModel):
@@ -520,3 +525,34 @@ class DiscoveryStatus(BaseModel):
 class RunResult(BaseModel):
     message: str
     new_jobs: int
+
+
+# --- matching and digest (Milestone 4) -----------------------------------------------------
+
+
+class MatchingStatus(BaseModel):
+    scored: int
+    unscored: int
+    ai_read: int  # jobs in the inbox whose description the AI has read
+    above_threshold: int
+    ai_available: bool
+    email_ready: bool
+    telegram_ready: bool
+    last_scored_at: datetime | None
+    digest_sent_at: datetime | None
+    digest_ok: bool | None
+    digest_message: str
+    next_digest_at: datetime | None
+    digest_due: bool = False  # goes out with the next hourly run
+
+
+class DigestPreview(BaseModel):
+    subject: str
+    text: str
+    jobs: int
+    more: int
+
+
+class DigestTestResult(BaseModel):
+    ok: bool
+    message: str

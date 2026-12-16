@@ -5,15 +5,15 @@ plain function that returns a small JSON-able summary.
 
 Cloud Scheduler's free tier has 3 jobs, so everything periodic goes through two of them:
 `backup` nightly, and `tick` hourly, which reads alert emails, polls watched companies that are
-due (each at most once a day) and fetches job descriptions. Milestone 4's digests join `tick`.
+due (each at most once a day), fetches job descriptions, scores new jobs and sends the daily
+digests (see app/tick.py).
 """
 
 from collections.abc import Callable
 
-from app import backup
-from app.discovery import run as discovery
+from app import backup, tick
 
 JOBS: dict[str, Callable[[], dict]] = {
     "backup": backup.run,
-    "tick": discovery.tick,
+    "tick": tick.tick,
 }

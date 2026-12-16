@@ -1,6 +1,17 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    event,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -232,7 +243,11 @@ class Job(Base):
     # Only the alert snippet is known; the full description couldn't be fetched (DISC-4).
     partial: Mapped[bool] = mapped_column(Boolean, default=True)
     jd_fetch_attempts: Mapped[int] = mapped_column(Integer, default=0)
-    jd_parsed: Mapped[dict | None] = mapped_column(JSON, default=None)  # Milestone 4
+    # What the AI read from the description (MATCH-1); see app/matching/parse.py.
+    jd_parsed: Mapped[dict | None] = mapped_column(JSON, default=None)
+    # When anything the fit score reads last changed (title, location, description, parse),
+    # so only those jobs are scored again. Kept up to date by the listeners below.
+    match_inputs_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     dedupe_key: Mapped[str] = mapped_column(String(400), index=True)
     content_hash: Mapped[str] = mapped_column(String(64), default="")
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
@@ -263,18 +278,37 @@ class JobSource(Base):
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+def _job_inputs_changed(target: Job, value, oldvalue, initiator) -> None:
+    if value != oldvalue:
+        target.match_inputs_at = utcnow()
+
+
+for _attr in (Job.title, Job.location, Job.work_mode, Job.jd_text, Job.partial, Job.jd_parsed):
+    event.listen(_attr, "set", _job_inputs_changed)
+
+
 class Match(Base):
-    """A job in one user's inbox. Milestone 4 fills in the score and reasons."""
+    """A job in one user's inbox, with its fit score and reasons (MATCH-2, MATCH-3)."""
 
     __tablename__ = "matches"
-    __table_args__ = (UniqueConstraint("user_id", "job_id"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "job_id"),
+        Index("ix_matches_user_score", "user_id", "score"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
     via: Mapped[str] = mapped_column(String(20))  # watch / alert_email / manual
     score: Mapped[int | None] = mapped_column(Integer, default=None)
+    # [{"good": true, "text": "Matches 5 of 6 required skills: ..."}]
     reasons: Mapped[list] = mapped_column(JSON, default=list)
+    # "ai" when scored from the AI's reading of the description, else "keywords".
+    score_source: Mapped[str | None] = mapped_column(String(10), default=None)
+    # A hard filter from preferences ruled it out (MATCH-3); reasons say which.
+    filtered: Mapped[bool] = mapped_column(Boolean, default=False)
+    scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    digested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     status: Mapped[str] = mapped_column(String(12), default="new")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -300,3 +334,26 @@ class MailCursor(Base):
     jobs_found: Mapped[int] = mapped_column(Integer, default=0)
     # Alert emails whose jobs couldn't be read, newest first: [{"subject","from","at"}]
     unparsed: Mapped[list] = mapped_column(JSON, default=list)
+
+
+# --- Matching and digest (Milestone 4) -----------------------------------------------------
+
+
+class MatchState(Base):
+    """Per user: what the scores were computed from, and the last daily digest (NOT-1)."""
+
+    __tablename__ = "match_states"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Hash of the preferences and skills scoring reads; when it changes, everything is rescored.
+    profile_sig: Mapped[str] = mapped_column(String(64), default="")
+    profile_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    last_scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    digest_date: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD, user's time
+    digest_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    digest_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    digest_message: Mapped[str] = mapped_column(Text, default="")

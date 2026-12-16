@@ -17,6 +17,21 @@ class LLMError(RuntimeError):
     """The model couldn't be used. The message is shown to the user."""
 
 
+class RateLimited(LLMError):
+    """HTTP 429. retry_after is the provider's hint in seconds, when it gave one."""
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _retry_after(resp: httpx.Response) -> float | None:
+    try:
+        return float(resp.headers.get("retry-after", ""))
+    except ValueError:
+        return None
+
+
 @dataclass
 class LLMConfig:
     base_url: str
@@ -121,7 +136,10 @@ def chat_json(
     if resp.status_code in (401, 403):
         raise LLMError("The AI provider rejected the API key. Check it on the Setup screen.")
     if resp.status_code == 429:
-        raise LLMError("The AI provider's free limit is used up for now. Try again later.")
+        raise RateLimited(
+            "The AI provider's free limit is used up for now. Try again later.",
+            _retry_after(resp),
+        )
     if resp.status_code == 413:
         raise LLMError("The document is too long for the AI model's limit.")
     if resp.status_code != 200:
