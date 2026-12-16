@@ -54,6 +54,8 @@ class Settings(BaseSettings):
 
     # Network timeout for connection tests, in seconds.
     connection_timeout: float = 10.0
+    # Timeout for AI model calls such as reading a resume, in seconds.
+    llm_timeout: float = 90.0
 
 
 @lru_cache

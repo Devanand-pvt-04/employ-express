@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app import backup
 from app.config import Settings
 from app.db import make_engine
-from app.models import Preference, User
+from app.models import Fact, Preference, User
 
 
 def migrated_engine(path, driver="sqlite"):
@@ -28,6 +28,11 @@ def test_dump_restores_into_empty_database(tmp_path, driver):
         user = User(email="deva@example.com", password_hash="x")
         user.preference = Preference(stacks=["Python", "React"], exp_min=0.5)
         db.add(user)
+        db.flush()
+        role = Fact(user_id=user.id, kind="role", title="SDE", org="Acme")
+        db.add(role)
+        db.flush()
+        db.add(Fact(user_id=user.id, parent_id=role.id, kind="achievement", text="Cut p95 40%"))
         db.commit()
 
     path = backup.dump(src, tmp_path / "b.json.gz")
@@ -35,12 +40,14 @@ def test_dump_restores_into_empty_database(tmp_path, driver):
     assert doc["tables"]["users"][0]["email"] == "deva@example.com"
 
     dst = migrated_engine(tmp_path / "dst.db", driver)
-    assert backup.restore(dst, path) == 2
+    assert backup.restore(dst, path) == 4
     with Session(dst) as db:
         user = db.scalar(select(User))
         assert user.email == "deva@example.com"
         assert user.preference.stacks == ["Python", "React"]
         assert user.created_at is not None
+        child = db.scalar(select(Fact).where(Fact.parent_id.is_not(None)))
+        assert child.text == "Cut p95 40%"
 
     with pytest.raises(ValueError, match="already has users"):
         backup.restore(dst, path)

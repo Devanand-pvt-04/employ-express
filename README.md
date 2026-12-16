@@ -8,9 +8,9 @@ model (Groq's free plan by default, or any OpenAI-compatible API), and costs not
 run. There is no server to look after, and nothing runs on your laptop. It never
 logs in to LinkedIn or Naukri and never submits an application for you.
 
-> **Status: Milestone 1 (Foundation).** Accounts, Preferences, the Setup checklist and connection
-> tests work today. Job discovery, matching, tailoring and tracking arrive in later milestones
-> (see [Roadmap](#roadmap)).
+> **Status: Milestone 2 (Profile).** Accounts, Preferences, the Setup checklist, connection tests,
+> resume import, the fact bank, the master resume PDF and the Claude prompt pack work today. Job
+> discovery, matching, tailoring and tracking arrive in later milestones (see [Roadmap](#roadmap)).
 
 ## Deploy
 
@@ -79,6 +79,17 @@ the database. Nothing user-specific is hardcoded.
 | SET-4 | App passwords, bot tokens and API keys encrypted at rest with `EE_ENCRYPTION_KEY`; never sent back to the browser |
 | PREF-1 to PREF-4 | Preferences screen for roles with synonyms, stacks, experience band, locations, work modes, notice period, CTC, include and exclude keywords, excluded companies, fit threshold, digest size, time, timezone and channels |
 
+## What Milestone 2 includes
+
+All on the **Profile** screen.
+
+| Spec ID | What you get |
+| --- | --- |
+| FB-1 | Import a resume (PDF or .docx) or a LinkedIn profile PDF. The AI model reads it into facts: roles with their achievements, projects, skill groups, education, certifications and links. You tick what to keep before anything is saved; numbers that aren't in your file are flagged. Without an AI key, a simpler section-based reader gives a rough draft. The file itself is never stored |
+| FB-2 | Fact bank editor: add, edit and delete facts, add achievements under a role or project, mark a fact "still true", and choose what goes in the resume. Each fact shows its source (resume, LinkedIn, you, Claude) and when it was last checked |
+| FB-3 | Master resume PDF built from the fact bank in an ATS-safe single-column layout (Typst, rendered in memory) |
+| FB-4 | Claude prompt pack: your facts, up to 5 target job descriptions and instructions to paste into Claude. Paste Claude's reply back and approve each proposed change; new numbers or skills are flagged so only true facts get in |
+
 ## Development
 
 You can develop in a cloud dev environment (GitHub Codespaces, or a Claude Code cloud session);
@@ -119,15 +130,21 @@ backend/
     schemas.py        request and response models
     security.py       passwords, session cookies, secret encryption
     connections.py    IMAP, SMTP, Telegram and AI model testers
+    llm.py            JSON calls to the user's AI model
+    resume_text.py    text from resume PDFs and .docx files, in memory
+    resume_parse.py   resume text to draft facts (AI, with a simple fallback)
+    resume_pdf.py     master resume PDF via Typst
+    prompt_pack.py    Claude prompt pack and reading Claude's reply
     jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup; digests later)
     backup.py         database dump and restore, upload to object storage
     libsql_dialect.py SQLAlchemy driver for Turso
     setup_steps.py    the setup checklist content
-    routers/          auth, preferences, setup, jobs
+    routers/          auth, preferences, setup, jobs, profile
   migrations/         Alembic migrations
   tests/
 web/
-  src/pages/          Login, Setup, Preferences
+  src/pages/          Login, Setup, Preferences, Profile
+  src/profile/        fact bank, import and prompt pack pieces of the Profile screen
   src/components/     TagInput, ConnectionCard
   functions/api/      Cloudflare Pages Function that forwards /api to Cloud Run
 deploy/               cloudrun-deploy.sh, run from Google Cloud Shell
@@ -137,8 +154,8 @@ docker-compose.yml    optional local run: api + web (nginx) on a SQLite file
 
 ## Roadmap
 
-1. **Foundation** (this): accounts, Preferences, Setup checklist, connection tests, cloud deploy.
-2. **Profile**: resume import, fact bank editor, master resume PDF, Claude prompt pack.
+1. **Foundation**: accounts, Preferences, Setup checklist, connection tests, cloud deploy.
+2. **Profile** (this): resume import, fact bank editor, master resume PDF, Claude prompt pack.
 3. **Discovery**: ATS adapters, alert email parsers, dedupe, company watch list.
 4. **Matching and digest**: JD parsing, fit score with reasons, jobs inbox, email and Telegram
    digest.

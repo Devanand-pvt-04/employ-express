@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Literal
 from zoneinfo import available_timezones
@@ -186,3 +187,206 @@ class CheckResult(BaseModel):
     ok: bool
     message: str
     detail: str | None = None
+
+
+# --- profile: fact bank, import, prompt pack -----------------------------------
+
+FactKind = Literal["role", "project", "achievement", "skill", "education", "link", "certification"]
+FactSource = Literal["resume", "linkedin", "user", "claude"]
+PARENT_KINDS = ("role", "project")
+
+_MONTHS = {
+    m: i + 1
+    for i, m in enumerate(
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    )
+}
+
+
+def normalize_date(value: str | None) -> str:
+    """Turn '2024-03', '03/2024', 'Mar 2024', 'March, 2024' or '2024' into YYYY-MM or YYYY.
+
+    Words like 'Present' become blank (the caller sets current). Unknown text becomes blank
+    rather than failing an import.
+    """
+    v = (value or "").strip().lower().replace(",", " ").replace(".", " ")
+    if not v:
+        return ""
+    if m := re.fullmatch(r"(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?", v):
+        year, month = int(m[1]), int(m[2])
+    elif m := re.fullmatch(r"(\d{1,2})[-/ ](\d{4})", v):
+        month, year = int(m[1]), int(m[2])
+    elif m := re.fullmatch(r"([a-z]{3,9})\s*'?\s*(\d{4}|\d{2})", v):
+        month = _MONTHS.get(m[1][:3], 0)
+        year = int(m[2]) if len(m[2]) == 4 else 2000 + int(m[2])
+        if not month:
+            return ""
+    elif m := re.fullmatch(r"(\d{4})", v):
+        return m[1]
+    else:
+        return ""
+    if not (1 <= month <= 12 and 1900 <= year <= 2100):
+        return ""
+    return f"{year:04d}-{month:02d}"
+
+
+def is_present(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"present", "current", "now", "till date", "ongoing"}
+
+
+class FactBase(BaseModel):
+    kind: FactKind
+    title: str = Field(default="", max_length=300)
+    org: str = Field(default="", max_length=200)
+    location: str = Field(default="", max_length=120)
+    start: str = ""
+    end: str = ""
+    current: bool = False
+    text: str = Field(default="", max_length=4000)
+    metrics: list[str] = Field(default_factory=list)
+    url: str = Field(default="", max_length=500)
+    tags: list[str] = Field(default_factory=list)
+    in_resume: bool = True
+
+    @field_validator("title", "org", "location", "text", "url")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return (v or "").strip()
+
+    @field_validator("metrics", "tags")
+    @classmethod
+    def _lists(cls, v: list[str]) -> list[str]:
+        return _clean_list(v)
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if is_present(self.end):
+            self.current = True
+        self.start = normalize_date(self.start)
+        self.end = "" if self.current else normalize_date(self.end)
+        if not (self.title or self.text or self.tags or self.url):
+            raise ValueError("A fact needs a title, text, skills or a link")
+        return self
+
+
+class FactIn(FactBase):
+    """A fact to save. Achievements may name their role or project in parent_id."""
+
+    parent_id: int | None = None
+
+
+class FactUpdate(BaseModel):
+    """Fields to change on a fact; leave a field out to keep it."""
+
+    title: str | None = Field(default=None, max_length=300)
+    org: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=120)
+    start: str | None = None
+    end: str | None = None
+    current: bool | None = None
+    text: str | None = Field(default=None, max_length=4000)
+    metrics: list[str] | None = None
+    url: str | None = Field(default=None, max_length=500)
+    tags: list[str] | None = None
+    in_resume: bool | None = None
+    sort_order: int | None = None
+
+
+class FactOut(FactBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    parent_id: int | None
+    sort_order: int
+    source: FactSource
+    verified_at: datetime | None
+    updated_at: datetime | None
+
+    @model_validator(mode="after")
+    def _dates(self):  # stored values are already clean; don't re-validate
+        return self
+
+
+class FactDraft(FactBase):
+    """A fact found in an import or proposed by Claude, not saved yet. Roles and projects carry
+    their achievements as children."""
+
+    children: list["FactDraft"] = Field(default_factory=list)
+
+
+class ContactIn(BaseModel):
+    full_name: str = Field(default="", max_length=120)
+    headline: str = Field(default="", max_length=200)
+    email: str = Field(default="", max_length=320)
+    phone: str = Field(default="", max_length=40)
+    location: str = Field(default="", max_length=120)
+    summary: str = Field(default="", max_length=3000)
+
+    @field_validator("*")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return (v or "").strip()
+
+
+class ContactOut(ContactIn):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProfileOut(BaseModel):
+    contact: ContactOut
+    facts: list[FactOut]
+
+
+class ImportPreview(BaseModel):
+    source: FactSource
+    contact: ContactIn
+    facts: list[FactDraft]
+    used_ai: bool
+    warnings: list[str]
+
+
+class ImportApply(BaseModel):
+    source: FactSource = "resume"
+    contact: ContactIn | None = None  # blank fields keep what is saved
+    facts: list[FactDraft] = Field(default_factory=list)
+    # Delete facts that came from a resume or LinkedIn import before adding these.
+    replace_imported: bool = False
+
+
+class PromptPackIn(BaseModel):
+    jds: list[str] = Field(default_factory=list, max_length=5)
+    goal: str = Field(default="", max_length=1000)
+
+
+class PromptPackOut(BaseModel):
+    text: str
+    fact_count: int
+
+
+class ProposedChange(BaseModel):
+    op: Literal["add", "update", "delete"]
+    fact_id: int | None = None
+    before: FactOut | None = None
+    after: FactDraft | None = None
+    parent_id: int | None = None
+    reason: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PromptReplyIn(BaseModel):
+    reply: str = Field(min_length=2, max_length=200_000)
+
+
+class PromptReplyPreview(BaseModel):
+    changes: list[ProposedChange]
+    errors: list[str]
+
+
+class ApplyChangesIn(BaseModel):
+    changes: list[ProposedChange]
+
+
+class ApplyResult(BaseModel):
+    added: int = 0
+    updated: int = 0
+    deleted: int = 0
