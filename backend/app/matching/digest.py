@@ -17,6 +17,7 @@ from app import coach, notify
 from app.config import Settings
 from app.discovery.store import now_utc
 from app.models import Company, Job, Match, MatchState, Preference, User
+from app.tracking import run as tracking
 
 MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site"}
 
@@ -30,6 +31,8 @@ class Digest:
     match_ids: list[int] = field(default_factory=list)
     more: int = 0
     coach_note: str = ""  # a reminder to re-upload the LinkedIn profile (COACH-6)
+    # Status changes, replies, follow-ups and interviews from the tracker (Milestone 6).
+    applications: tracking.Section | None = None
 
 
 def tz_for(user: User, settings: Settings) -> ZoneInfo:
@@ -99,7 +102,10 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
     rows, more = _pick(db, user.id, pref)
     app = settings.app_url.rstrip("/")
     inbox = f"{app}/jobs" if app else ""
-    today = now_utc().astimezone(tz_for(user, settings)).strftime("%a %d %b")
+    tz = tz_for(user, settings)
+    today = now_utc().astimezone(tz).strftime("%a %d %b")
+    state = db.get(MatchState, user.id)
+    apps = _tracking(db, user, state, tz)
     n = len(rows)
     if n:
         subject = f"EmployExpress: {n} new job {'match' if n == 1 else 'matches'} ({today})"
@@ -111,6 +117,8 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
             .where(Match.user_id == user.id, Match.created_at >= now_utc() - timedelta(days=1))
         )
         subject = f"EmployExpress: no new matches ({today})"
+        if apps is not None and not apps.empty:
+            subject = f"EmployExpress: application updates ({today})"
         heading = (
             f"No new matches scoring {pref.score_threshold}+ today. "
             f"{found} new {'job was' if found == 1 else 'jobs were'} found in the last day."
@@ -160,6 +168,9 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
     if inbox:
         text.append(f"Open your inbox: {inbox}")
         tg.append(f'<a href="{html.escape(inbox)}">Open your inbox</a>')
+    apps_text, apps_tg, apps_html = tracking.render(apps, app) if apps else ([], [], "")
+    text += apps_text
+    tg += apps_tg
     note = _coach_note(db, user)
     coach_html = ""
     if note:
@@ -183,6 +194,7 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         f"<table style='border-collapse:collapse'>{''.join(rows_html)}</table>"
         + (f"<p style='color:#555'>{html.escape(tail)}</p>" if tail else "")
         + (f"<p><a href='{html.escape(inbox)}'>Open your inbox</a></p>" if inbox else "")
+        + apps_html
         + coach_html
         + "<p style='color:#888;font-size:12px'>Sent by EmployExpress. Change the time, size "
         "and minimum score under Preferences.</p></div>"
@@ -195,7 +207,15 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         match_ids=[m.id for m, _, _ in rows],
         more=more,
         coach_note=note,
+        applications=apps,
     )
+
+
+def _tracking(db: Session, user: User, state: MatchState | None, tz) -> "tracking.Section | None":
+    try:
+        return tracking.section(db, user, state.digest_sent_at if state else None, tz)
+    except Exception:  # noqa: BLE001  the applications section never stops the digest
+        return None
 
 
 def _coach_note(db: Session, user: User) -> str:
@@ -241,6 +261,8 @@ def send_for(db: Session, user: User, settings: Settings, day: str) -> dict:
             match.digested_at = now
         if digest.coach_note:
             state.coach_reminded_at = now
+        if digest.applications is not None:
+            tracking.mark_reminded(db, user, digest.applications, now)
     state.digest_date = day
     state.digest_sent_at = now
     state.digest_ok = ok

@@ -8,11 +8,12 @@ model (Groq's free plan by default, or any OpenAI-compatible API), and costs not
 run. There is no server to look after, and nothing runs on your laptop. It never
 logs in to LinkedIn or Naukri and never submits an application for you.
 
-> **Status: Milestone 5 (Tailoring and coach).** Accounts, Preferences, the Setup checklist,
-> connection tests, the fact bank, the master resume PDF, the Claude prompt pack, the company
-> watch list, job alert emails, fit scores with reasons, the jobs inbox, the daily email and
-> Telegram digest, tailored resumes per job and the LinkedIn coach work today. Tracking arrives
-> in Milestone 6 (see [Roadmap](#roadmap)).
+> **Status: Milestone 6 (Tracking), the last MVP milestone.** Accounts, Preferences, the Setup
+> checklist, connection tests, the fact bank, the master resume PDF, the Claude prompt pack, the
+> company watch list, job alert emails, fit scores with reasons, the jobs inbox, the daily email
+> and Telegram digest, tailored resumes per job, the LinkedIn coach and application tracking
+> (tracker board, replies read from the job inbox, review queue, ghosting, follow-ups, instant
+> interview and offer alerts) work today (see [Roadmap](#roadmap)).
 
 ## Deploy
 
@@ -34,7 +35,7 @@ tokens and API keys can't be decrypted and you'll need to enter them again.
 | Piece | Where | Cost |
 | --- | --- | --- |
 | API | Google Cloud Run, Mumbai, scales to zero | $0 (free tier) |
-| Scheduled jobs: nightly `backup`, hourly `tick` (discovery, scoring, digests) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (2 of the 3 free jobs) |
+| Scheduled jobs: nightly `backup`, hourly `tick` (discovery, tracking, scoring, digests) | Cloud Scheduler calling `POST /api/jobs/<name>` | $0 (2 of the 3 free jobs) |
 | Database | Turso (hosted SQLite), 5 GB free | $0 |
 | Web UI | Cloudflare Pages, which also forwards `/api` to Cloud Run | $0 |
 | Nightly backups | Cloudflare R2, 10 GB free | $0 |
@@ -138,8 +139,8 @@ On the **Jobs** screen and the **Daily digest** section of Preferences.
 
 The AI's free daily limit is spent where it counts: a keyword prefilter scores every job first,
 and only the best-scoring jobs that pass the hard filters go to the AI, a few per hourly run.
-Until then a job shows a **Keyword score**. Status changes and the review queue join the digest
-with tracking (Milestone 6).
+Until then a job shows a **Keyword score**. The digest also lists your applications' status
+changes, replies, follow-ups due, interviews in the next two days and emails waiting for review.
 
 Polling is polite: one request per company per day, a descriptive User-Agent, and no logins
 anywhere. Jobs are shared between accounts on an instance only as postings; each person's
@@ -162,6 +163,25 @@ inbox, alert jobs and statuses are their own.
 | COACH-4 | Copy-paste edits per section, each built from (and naming) your facts. Tick **Done on LinkedIn**; ticks carry over when you upload again or press **Check again** |
 | COACH-5 | Where the fact bank, resume and LinkedIn disagree: titles, dates, a missing current position, locations, and LinkedIn skills or positions not in your fact bank (one click adds them, if true) |
 | COACH-6 | The daily digest reminds you to re-upload a month after the last audit, or sooner (after a week) when skills your saved jobs keep asking for weren't there last time. At most one reminder a week |
+
+## What Milestone 6 includes
+
+**Apply** and **I applied** on every job, the **Tracker** board and the **Review** queue.
+
+| Spec ID | What you get |
+| --- | --- |
+| APP-1 | **Apply** opens the original posting in a new tab and marks the job Applying. You submit it yourself, then press **I applied** and pick the tailored resume version you sent |
+| TAIL-5 | The version picked is linked to the application and marked sent, so it's kept exactly as sent |
+| TRK-1 | A board with Saved, Applying, Applied, Screening, Interview, Offer and Closed (Rejected, Withdrawn, Ghosted). Drag a card, or pick its status. Jobs saved in the inbox show under Saved with an Apply button |
+| TRK-2 | The hourly inbox read also looks at emails that aren't job alerts: application received, rejection, assessment, interview invite, offer, or a plain reply. Plain-code rules read the usual phrases; the AI model reads the unclear ones that look like hiring mail. Each is linked to an application by company (sender domain, display name, subject, body), then role. Senders become contacts |
+| TRK-3 | A clear email about a clearly identified application moves its status on its own (forward only; turn this off in Preferences). Anything unsure, unplaced or backwards (a rejection after an offer) waits in **Review**: accept, pick another application or status, or ignore. The app's own changes can be undone from the timeline |
+| TRK-4 | Applied jobs with no reply for your ghosting period (21 days by default) become Ghosted. A later reply brings them back to Applied |
+| TRK-5 | Notes, contacts, interview dates and a follow-up date per application, and a timeline of every status change, email and reminder. The follow-up date defaults to 7 days after applying (Preferences); the digest reminds you once when it's due |
+| NOT-1 | The daily digest gains a "Your applications" section |
+| NOT-3 | An instant Telegram message for interview invites and offers, sent on the hourly run that reads them (Preferences can turn it off) |
+
+The job inbox only sees replies sent to the job Gmail, so apply with that address for tracking
+to pick them up. Gmail stays read-only: messages are never marked read or moved.
 
 ## Development
 
@@ -211,6 +231,8 @@ backend/
     tailor.py         tailored resume: fact selection, AI rewrite, truth check, keyword gap
     linkedin.py       reading a LinkedIn profile PDF or data export
     coach.py          LinkedIn audit, consistency check, saved-job skills, re-upload reminder
+    tracking/         application pipeline, email classifier and linking, inbox handling,
+                      ghosting, instant alerts, the digest's applications section
     jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup, tick)
     discovery/        ATS adapters, alert email parsers, JD fetch, dedupe, the hourly run,
                       job-search feeds and proactive discovery (feeds.py, explore.py)
@@ -218,11 +240,12 @@ backend/
     libsql_dialect.py SQLAlchemy driver for Turso
     setup_steps.py    the setup checklist content
     routers/          auth, preferences, setup, jobs, profile, discovery, matching, tailor,
-                      coach
+                      coach, tracker
   migrations/         Alembic migrations
   tests/
 web/
-  src/pages/          Login, Jobs, Tailor, Setup, Preferences, Profile, Coach
+  src/pages/          Login, Jobs, Tailor, Tracker, Review, Setup, Preferences, Profile, Coach
+  src/tracker/        the Apply / I applied button
   src/discovery/      the Companies tab (watch list and suggestions)
   src/profile/        fact bank, import and prompt pack pieces of the Profile screen
   src/components/     TagInput, ConnectionCard
@@ -239,8 +262,8 @@ docker-compose.yml    optional local run: api + web (nginx) on a SQLite file
 3. **Discovery**: ATS adapters, alert email parsers, dedupe, company watch list.
 4. **Matching and digest**: JD parsing, fit score with reasons, jobs inbox, email and Telegram
    digest.
-5. **Tailoring and coach** (this): tailored resume with fact tracing, keyword gap, LinkedIn coach.
-6. **Tracking**: tracker board, email classifier, review queue, ghosting, instant alerts.
+5. **Tailoring and coach**: tailored resume with fact tracing, keyword gap, LinkedIn coach.
+6. **Tracking** (this): tracker board, email classifier, review queue, ghosting, instant alerts.
 
 ## Ground rules
 

@@ -6,7 +6,8 @@ plain function that returns a small JSON-able summary.
 Cloud Scheduler's free tier has 3 jobs, so everything periodic goes through two of them:
 `backup` nightly, and `tick` hourly, which reads alert emails, polls watched companies that are
 due (each at most once a day), fetches job descriptions, scores new jobs and sends the daily
-digests (see app/tick.py).
+digests (see app/tick.py). It also tracks applications: replies in the job inbox, ghosting
+and instant alerts for interview invites and offers.
 """
 
 from collections.abc import Callable

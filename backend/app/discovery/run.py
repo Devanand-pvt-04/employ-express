@@ -34,6 +34,7 @@ from app.discovery.store import (
 from app.discovery.text import clip
 from app.models import Company, Credential, Job, JobSource, MailCursor, Match, User, Watch
 from app.security import EncryptionKeyMissing, decrypt_secret
+from app.tracking import inbox as tracking
 
 log = logging.getLogger("employexpress.discovery")
 
@@ -292,7 +293,7 @@ def read_inbox(
     cursor = db.get(MailCursor, user.id) or MailCursor(user_id=user.id, last_uid=0, unparsed=[])
     db.add(cursor)
     cursor.last_run_at = now_utc()
-    stats = {"emails": 0, "alerts": 0, "jobs": 0, "unparsed": 0}
+    stats = {"emails": 0, "alerts": 0, "jobs": 0, "unparsed": 0, "tracked": 0}
     try:
         conn = _imap_login(cred, settings)
     except (OSError, imaplib.IMAP4.error, EncryptionKeyMissing) as exc:
@@ -301,6 +302,9 @@ def read_inbox(
         db.commit()
         return {"error": cursor.last_message}
     ask = _ai_for(db, user, settings) if use_ai else None
+    # Emails that aren't alerts may be replies about applications (TRK-2).
+    apps = tracking.targets(db, user.id)
+    own = tracking.own_address(db, user.id)
     try:
         status, _ = conn.select("INBOX", readonly=True)
         if status != "OK":
@@ -324,6 +328,10 @@ def read_inbox(
                 continue
             alert = alerts.parse_alert(raw)
             if alert.site is None:
+                if apps and _track(db, user, raw, ask, apps, own):
+                    stats["tracked"] += 1
+                    db.commit()
+                    continue
                 if alerts.looks_like_alert(alert):
                     _note_unparsed(cursor, alert)
                     stats["unparsed"] += 1
@@ -345,7 +353,9 @@ def read_inbox(
         left = max(len(uids) - stats["emails"], 0)
         cursor.last_message = (
             f"Read {stats['emails']} new emails: {stats['alerts']} job alerts, "
-            f"{stats['jobs']} new jobs." + (f" {left} more next time." if left else "")
+            f"{stats['jobs']} new jobs"
+            + (f", {stats['tracked']} about applications." if stats["tracked"] else ".")
+            + (f" {left} more next time." if left else "")
         )
     except (OSError, imaplib.IMAP4.error) as exc:
         cursor.last_ok = False
@@ -361,6 +371,15 @@ def read_inbox(
         except Exception:  # noqa: BLE001
             pass
     return stats
+
+
+def _track(db: Session, user: User, raw: bytes, ask, apps, own) -> bool:
+    try:
+        return tracking.handle(db, user, raw, ask, apps, own) is not None
+    except Exception:  # noqa: BLE001  one odd email never stops the inbox read
+        db.rollback()
+        log.exception("Reading an application email failed for user %s", user.id)
+        return False
 
 
 def _note_unparsed(cursor: MailCursor, alert: alerts.ParsedAlert) -> None:

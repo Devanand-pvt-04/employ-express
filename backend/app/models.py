@@ -64,6 +64,13 @@ class Preference(Base):
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_telegram: Mapped[bool] = mapped_column(Boolean, default=True)
     ghosted_after_days: Mapped[int] = mapped_column(Integer, default=21)
+    # Application tracking (Milestone 6). Days after applying to suggest a follow-up; 0 is off.
+    follow_up_after_days: Mapped[int] = mapped_column(Integer, default=7)
+    # Move an application's status on its own when an email is classified with high
+    # confidence (TRK-3); otherwise every suggestion waits in the review queue.
+    auto_move_status: Mapped[bool] = mapped_column(Boolean, default=True)
+    # An instant Telegram message for interview invites and offers (NOT-3).
+    notify_instant: Mapped[bool] = mapped_column(Boolean, default=True)
     # Proactive discovery: jobs the app goes looking for, beyond the watch list and alerts.
     # Search job sites (Adzuna, Jooble, Himalayas) for the target roles in the locations.
     discover_search: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -427,4 +434,87 @@ class Document(Base):
     # When the user said they sent this version with an application. A sent version is kept
     # as it is: it can't be deleted.
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --- Application tracking (Milestone 6) -------------------------------------------------------
+
+APPLICATION_STATES = (
+    "saved", "applying", "applied", "screening", "interview", "offer", "rejected", "withdrawn",
+    "ghosted",
+)  # fmt: skip
+EMAIL_KINDS = ("received", "rejection", "assessment", "interview", "offer", "other")
+EVENT_KINDS = ("email", "status_change", "reminder")
+
+
+class Application(Base):
+    """One job the user is applying or applied to (TRK-1, TRK-5), with the exact resume
+    version sent (TAIL-5)."""
+
+    __tablename__ = "applications"
+    __table_args__ = (UniqueConstraint("user_id", "job_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), default=None
+    )
+    state: Mapped[str] = mapped_column(String(12), default="applying")
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # The last thing that happened: a status change or an email about it. Ghosting counts
+    # from here (TRK-4).
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # When to follow up if nothing is heard, and when the digest last reminded about it.
+    follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    # [{"name": "", "email": "", "role": ""}]
+    contacts: Mapped[list] = mapped_column(JSON, default=list)
+    # [{"at": "2026-12-20T15:00:00+05:30", "title": "Technical round", "note": ""}]
+    interviews: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ApplicationEvent(Base):
+    """The audit trail of tracking: status changes, emails read from the job inbox, and
+    follow-up reminders. An email the app couldn't place or isn't sure about waits for the
+    user's review (TRK-2, TRK-3); it has no application until the user links one."""
+
+    __tablename__ = "application_events"
+    __table_args__ = (
+        Index("ix_application_events_user_review", "user_id", "needs_review"),
+        Index("ix_application_events_user_msg", "user_id", "email_msg_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), default=None, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    # For status changes: from and to; who made it: user / email / auto (ghosting).
+    from_state: Mapped[str] = mapped_column(String(12), default="")
+    to_state: Mapped[str] = mapped_column(String(12), default="")
+    source: Mapped[str] = mapped_column(String(10), default="user")
+    # For emails.
+    email_msg_id: Mapped[str] = mapped_column(String(300), default="")
+    email_from: Mapped[str] = mapped_column(String(320), default="")
+    email_subject: Mapped[str] = mapped_column(String(300), default="")
+    email_snippet: Mapped[str] = mapped_column(Text, default="")
+    email_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    classification: Mapped[str] = mapped_column(String(12), default="")
+    confidence: Mapped[float | None] = mapped_column(default=None)
+    # "rules" or "ai": what classified it.
+    classified_by: Mapped[str] = mapped_column(String(8), default="")
+    # The status the email points to, for review or undo.
+    suggested_state: Mapped[str] = mapped_column(String(12), default="")
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    # accepted / ignored once the user reviewed it; auto when it moved the status on its own.
+    resolution: Mapped[str] = mapped_column(String(10), default="")
+    # When the instant Telegram alert went out (NOT-3).
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
