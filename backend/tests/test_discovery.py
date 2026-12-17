@@ -454,7 +454,7 @@ def test_read_inbox_saves_alert_jobs_and_resumes(db, settings, monkeypatch):
     FakeIMAP.messages = {3: eml("linkedin"), 4: eml("naukri"), 5: b"Subject: hi\n\nhello"}
     user = _imap_user(db, settings)
     stats = discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
-    assert stats == {"emails": 3, "alerts": 2, "jobs": 4, "unparsed": 0}
+    assert stats == {"emails": 3, "alerts": 2, "jobs": 4, "unparsed": 0, "tracked": 0}
     cursor = db.get(MailCursor, user.id)
     assert cursor.last_uid == 5 and cursor.last_ok and cursor.uidvalidity == 7
     titles = {m.job_id for m in db.scalars(select(Match).where(Match.via == "alert_email"))}
@@ -463,7 +463,7 @@ def test_read_inbox_saves_alert_jobs_and_resumes(db, settings, monkeypatch):
     # Next run: only newer messages are read.
     FakeIMAP.messages[6] = eml("unreadable_linkedin")
     stats = discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
-    assert stats == {"emails": 1, "alerts": 0, "jobs": 0, "unparsed": 1}
+    assert stats == {"emails": 1, "alerts": 0, "jobs": 0, "unparsed": 1, "tracked": 0}
     assert cursor.unparsed[0]["subject"] == "New jobs similar to Backend Engineer"
 
 

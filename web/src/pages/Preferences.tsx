@@ -380,16 +380,47 @@ function SearchSettings() {
             Telegram
           </label>
         </fieldset>
-        <label className="narrow">
-          Mark as ghosted after (days without reply)
-          <input
-            type="number"
-            min={1}
-            max={180}
-            value={p.ghosted_after_days}
-            onChange={(e) => set('ghosted_after_days', Number(e.target.value))}
-          />
-        </label>
+        <div className="row">
+          <label>
+            Mark as ghosted after (days without reply)
+            <input
+              type="number"
+              min={1}
+              max={180}
+              value={p.ghosted_after_days}
+              onChange={(e) => set('ghosted_after_days', Number(e.target.value))}
+            />
+          </label>
+          <label>
+            Remind me to follow up after (days, 0 for never)
+            <input
+              type="number"
+              min={0}
+              max={90}
+              value={p.follow_up_after_days}
+              onChange={(e) => set('follow_up_after_days', Number(e.target.value))}
+            />
+          </label>
+        </div>
+        <fieldset className="checks">
+          <legend>Emails about applications</legend>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.auto_move_status}
+              onChange={(e) => set('auto_move_status', e.target.checked)}
+            />
+            Move the status on its own when an email is clear (otherwise it waits for review)
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.notify_instant}
+              onChange={(e) => set('notify_instant', e.target.checked)}
+            />
+            Telegram me right away for interview invites and offers
+          </label>
+        </fieldset>
         <DigestPanel dirty={dirty} />
       </Section>
 

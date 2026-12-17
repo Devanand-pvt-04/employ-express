@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ago, api, send } from '../api'
 import type { DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD, Reason } from '../api'
+import ApplyButton from '../tracker/ApplyButton'
 
 type View = 'inbox' | 'saved' | 'dismissed' | 'all'
 const VIEWS: { value: View; label: string }[] = [
@@ -187,9 +188,11 @@ function AddJob({ aiAvailable, onAdded }: { aiAvailable: boolean; onAdded: (job:
 function JobRow({
   job,
   onStatus,
+  onTracked,
 }: {
   job: JobItem
   onStatus: (job: JobItem, status: MatchStatus) => void
+  onTracked: () => void
 }) {
   const [detail, setDetail] = useState<JobDetail | null>(null)
   const [open, setOpen] = useState(false)
@@ -253,10 +256,17 @@ function JobRow({
         )}
       </div>
       <div className="fact-actions">
+        <ApplyButton
+          jobId={job.id}
+          url={job.url}
+          state={job.application_state}
+          applicationId={job.application_id}
+          onChange={onTracked}
+        />
         <Link to={`/jobs/${job.id}/tailor`} className="button-link" title="A resume for this job, built from your fact bank">
           Tailor resume
         </Link>
-        {job.url && (
+        {job.url && !job.application_state && (
           <a className="button-link" href={job.url} target="_blank" rel="noreferrer">
             Open posting
           </a>
@@ -528,7 +538,7 @@ export default function JobsPage() {
           )}
           <ul className="jobs">
             {page.items.map((job) => (
-              <JobRow key={job.id} job={job} onStatus={setJobStatus} />
+              <JobRow key={job.id} job={job} onStatus={setJobStatus} onTracked={load} />
             ))}
           </ul>
           {page.items.length < page.total && (

@@ -65,9 +65,10 @@ everyone), then:
   instance, 512 MB, scales to zero),
 - keeps only the two newest container images so storage stays free,
 - creates two Cloud Scheduler jobs: `employexpress-backup` at 03:00 IST every night, and
-  `employexpress-tick` at five past every hour, which reads job alert emails, checks watched
-  companies that are due (each at most once a day), fetches job descriptions, scores new jobs
-  and sends each person's daily digest after their digest time.
+  `employexpress-tick` at five past every hour, which reads job alert emails and replies about
+  applications, checks watched companies that are due (each at most once a day), fetches job
+  descriptions, marks ghosted applications, sends instant alerts for interview invites and
+  offers, scores new jobs and sends each person's daily digest after their digest time.
 
 It prints the API's address, like `https://employexpress-api-xxxxx-el.a.run.app`. Open
 `<that address>/api/health` and you should see `{"status":"ok"}`.

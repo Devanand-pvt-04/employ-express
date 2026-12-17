@@ -102,6 +102,9 @@ class PreferencesIn(BaseModel):
     notify_email: bool = True
     notify_telegram: bool = True
     ghosted_after_days: int = Field(default=21, ge=1, le=180)
+    follow_up_after_days: int = Field(default=7, ge=0, le=90)
+    auto_move_status: bool = True
+    notify_instant: bool = True
     discover_search: bool = True
     discover_explore: bool = True
     discover_startups: bool = True
@@ -474,6 +477,9 @@ class JobOut(BaseModel):
     score_source: str | None = None  # ai / keywords
     filtered: bool = False
     reasons: list[dict] = Field(default_factory=list)
+    # The job's application in the tracker, if any (Milestone 6).
+    application_id: int | None = None
+    application_state: str | None = None
 
 
 class JobDetail(JobOut):
@@ -769,3 +775,133 @@ class CoachStatus(BaseModel):
     applied: int
     edits: int
     reminder: str  # why it's time to re-upload, or ""
+
+
+# --- application tracking (Milestone 6) --------------------------------------------------------
+
+ApplicationState = Literal[
+    "saved", "applying", "applied", "screening", "interview", "offer", "rejected", "withdrawn",
+    "ghosted",
+]  # fmt: skip
+
+
+class ContactItem(BaseModel):
+    name: str = Field(default="", max_length=120)
+    email: str = Field(default="", max_length=320)
+    role: str = Field(default="", max_length=120)
+
+
+class InterviewItem(BaseModel):
+    at: datetime
+    title: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=1000)
+
+
+class ApplicationIn(BaseModel):
+    job_id: int
+    state: Literal["saved", "applying", "applied"] = "applying"
+    document_id: int | None = None
+
+
+class ApplicationPatch(BaseModel):
+    """Only the fields sent are changed; send follow_up_at or document_id as null to clear."""
+
+    state: ApplicationState | None = None
+    notes: str | None = Field(default=None, max_length=20000)
+    contacts: list[ContactItem] | None = Field(default=None, max_length=20)
+    interviews: list[InterviewItem] | None = Field(default=None, max_length=20)
+    follow_up_at: datetime | None = None
+    document_id: int | None = None
+
+
+class AppDocument(BaseModel):
+    id: int
+    title: str
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class ApplicationOut(BaseModel):
+    id: int
+    job_id: int
+    title: str
+    company: str
+    location: str
+    url: str
+    job_closed: bool
+    state: ApplicationState
+    applied_at: datetime | None
+    last_event_at: datetime | None
+    follow_up_at: datetime | None
+    follow_up_due: bool
+    notes: str
+    contacts: list[ContactItem]
+    interviews: list[InterviewItem]
+    document: AppDocument | None
+    review: int  # emails about it waiting for review
+    created_at: datetime
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    application_id: int | None
+    kind: str
+    from_state: str
+    to_state: str
+    source: str
+    email_from: str
+    email_subject: str
+    email_snippet: str
+    email_at: datetime | None
+    classification: str
+    confidence: float | None
+    classified_by: str
+    suggested_state: str
+    needs_review: bool
+    resolution: str
+    created_at: datetime
+    can_undo: bool = False
+
+
+class ApplicationDetail(ApplicationOut):
+    events: list[EventOut]
+    documents: list[AppDocument]  # tailored versions for this job, newest first
+
+
+class SavedJobOut(BaseModel):
+    job_id: int
+    title: str
+    company: str
+    location: str
+    url: str
+    score: int | None
+
+
+class TrackerBoard(BaseModel):
+    applications: list[ApplicationOut]
+    saved_jobs: list[SavedJobOut]  # saved in the Jobs inbox, not tracked yet
+    review: int
+
+
+class AppChoice(BaseModel):
+    id: int
+    label: str
+    state: str
+
+
+class ReviewItem(EventOut):
+    application: AppChoice | None
+    candidates: list[AppChoice]
+
+
+class ReviewAction(BaseModel):
+    action: Literal["accept", "ignore"]
+    application_id: int | None = None
+    state: ApplicationState | None = None
+
+
+class TrackerSummary(BaseModel):
+    review: int
+    follow_ups_due: int

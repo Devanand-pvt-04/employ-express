@@ -1,4 +1,5 @@
-"""The hourly `tick` job: discovery, then matching, then any digests that are due.
+"""The hourly `tick` job: discovery, then tracking, then matching, then any digests that are
+due.
 
 Cloud Scheduler calls POST /api/jobs/tick at five past every hour. Discovery works within its
 own time budget (EE_DISCOVERY_BUDGET_SECONDS), matching within EE_MATCH_BUDGET_SECONDS, and the
@@ -11,6 +12,7 @@ from app.config import get_settings
 from app.discovery import run as discovery
 from app.matching import digest
 from app.matching import run as matching
+from app.tracking import run as tracking
 
 log = logging.getLogger("employexpress.tick")
 
@@ -22,6 +24,12 @@ def tick() -> dict:
     result = discovery.tick()
     errors = list(result.pop("errors", []))
     with SessionLocal() as db:
+        # Emails about applications were read with the inbox; now ghosting and instant
+        # alerts for interview invites and offers (NOT-3), before the slower matching.
+        t = tracking.tick(db, settings)
+        result.update(ghosted=t.get("ghosted", 0), instant_alerts=len(t.get("alerts") or {}))
+        if "error" in t:
+            errors.append(t["error"])
         try:
             m = matching.run(db, settings, settings.match_budget_seconds)
             result.update(scored=m["scored"], ai_read=m["ai_read"])

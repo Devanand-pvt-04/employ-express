@@ -27,6 +27,7 @@ from app.discovery.text import clip, content_hash, normalize_title
 from app.matching import parse
 from app.matching import run as matching
 from app.models import (
+    Application,
     Company,
     Credential,
     Job,
@@ -382,8 +383,22 @@ def _sources(db: Session, job_ids: list[int], user: User) -> dict[int, list[JobS
     return out
 
 
-def _job_out(job: Job, company: Company, match: Match, sources: list[JobSourceOut]) -> dict:
+def _applications(db: Session, user: User, job_ids: list[int]) -> dict[int, Application]:
+    if not job_ids:
+        return {}
+    rows = db.scalars(
+        select(Application).where(Application.user_id == user.id, Application.job_id.in_(job_ids))
+    )
+    return {a.job_id: a for a in rows}
+
+
+def _job_out(
+    job: Job, company: Company, match: Match, sources: list[JobSourceOut],
+    app: Application | None = None,
+) -> dict:  # fmt: skip
     return dict(
+        application_id=app.id if app else None,
+        application_state=app.state if app else None,
         id=job.id, title=job.title, company=company.name, company_id=company.id,
         location=job.location, work_mode=job.work_mode, url=job.url, partial=job.partial,
         posted_at=job.posted_at, first_seen=job.first_seen, changed_at=job.changed_at,
@@ -454,7 +469,8 @@ def list_jobs(
     total = len(rows)
     page = rows[offset : offset + limit]
     srcs = _sources(db, [j.id for j, _, _ in page], user)
-    items = [JobOut(**_job_out(j, c, m, srcs.get(j.id, []))) for j, c, m in page]
+    apps = _applications(db, user, [j.id for j, _, _ in page])
+    items = [JobOut(**_job_out(j, c, m, srcs.get(j.id, []), apps.get(j.id))) for j, c, m in page]
     return JobPage(items=items, total=total)
 
 
@@ -477,8 +493,9 @@ def get_job(job_id: int, user: User = Depends(current_user), db: Session = Depen
         match.status = "shown"
         db.commit()
     srcs = _sources(db, [job.id], user)
+    apps = _applications(db, user, [job.id])
     return JobDetail(
-        **_job_out(job, company, match, srcs.get(job.id, [])),
+        **_job_out(job, company, match, srcs.get(job.id, []), apps.get(job.id)),
         jd_text=job.jd_text,
         parsed=_parsed(job),
     )
@@ -500,7 +517,10 @@ def set_job_status(
     job, company, match = _owned(db, user, job_id)
     match.status = body.status
     db.commit()
-    return JobOut(**_job_out(job, company, match, _sources(db, [job.id], user).get(job.id, [])))
+    srcs = _sources(db, [job.id], user).get(job.id, [])
+    return JobOut(
+        **_job_out(job, company, match, srcs, _applications(db, user, [job.id]).get(job.id))
+    )
 
 
 MANUAL_SYSTEM = (

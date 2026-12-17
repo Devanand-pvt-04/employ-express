@@ -14,6 +14,7 @@ from app.routers import (
     profile,
     setup,
     tailor,
+    tracker,
 )
 
 log = logging.getLogger("employexpress")
@@ -41,6 +42,7 @@ app.include_router(discovery.router)
 app.include_router(matching.router)
 app.include_router(tailor.router)
 app.include_router(coach.router)
+app.include_router(tracker.router)
 
 
 @app.get("/api/health")

@@ -63,6 +63,9 @@ export type Preferences = {
   notify_email: boolean
   notify_telegram: boolean
   ghosted_after_days: number
+  follow_up_after_days: number
+  auto_move_status: boolean
+  notify_instant: boolean
   discover_search: boolean
   discover_explore: boolean
   discover_startups: boolean
@@ -223,6 +226,8 @@ export type JobItem = {
   score_source: 'ai' | 'keywords' | null
   filtered: boolean
   reasons: Reason[]
+  application_id: number | null
+  application_state: AppState | null
 }
 
 export type Reason = { good: boolean; text: string; kind?: string; filter?: boolean }
@@ -440,3 +445,90 @@ export type CoachAudit = {
   notes: string[]
 }
 export type CoachStatus = { last_audit_at: string | null; applied: number; edits: number; reminder: string }
+
+// --- application tracking (Milestone 6) ---
+
+export type AppState =
+  | 'saved'
+  | 'applying'
+  | 'applied'
+  | 'screening'
+  | 'interview'
+  | 'offer'
+  | 'rejected'
+  | 'withdrawn'
+  | 'ghosted'
+
+export const STATE_LABELS: Record<AppState, string> = {
+  saved: 'Saved',
+  applying: 'Applying',
+  applied: 'Applied',
+  screening: 'Screening',
+  interview: 'Interview',
+  offer: 'Offer',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
+  ghosted: 'Ghosted',
+}
+
+export type AppContact = { name: string; email: string; role: string }
+export type AppInterview = { at: string; title: string; note: string }
+export type AppDocument = { id: number; title: string; created_at: string; sent_at: string | null }
+
+export type Application = {
+  id: number
+  job_id: number
+  title: string
+  company: string
+  location: string
+  url: string
+  job_closed: boolean
+  state: AppState
+  applied_at: string | null
+  last_event_at: string | null
+  follow_up_at: string | null
+  follow_up_due: boolean
+  notes: string
+  contacts: AppContact[]
+  interviews: AppInterview[]
+  document: AppDocument | null
+  review: number
+  created_at: string
+}
+
+export type AppEvent = {
+  id: number
+  application_id: number | null
+  kind: 'email' | 'status_change' | 'reminder'
+  from_state: string
+  to_state: string
+  source: string
+  email_from: string
+  email_subject: string
+  email_snippet: string
+  email_at: string | null
+  classification: string
+  confidence: number | null
+  classified_by: string
+  suggested_state: string
+  needs_review: boolean
+  resolution: string
+  created_at: string
+  can_undo: boolean
+}
+
+export type ApplicationDetail = Application & { events: AppEvent[]; documents: AppDocument[] }
+export type SavedJob = { job_id: number; title: string; company: string; location: string; url: string; score: number | null }
+export type TrackerBoard = { applications: Application[]; saved_jobs: SavedJob[]; review: number }
+export type AppChoice = { id: number; label: string; state: string }
+export type ReviewItem = AppEvent & { application: AppChoice | null; candidates: AppChoice[] }
+export type TrackerSummary = { review: number; follow_ups_due: number }
+
+export const EMAIL_KINDS: Record<string, string> = {
+  received: 'Application received',
+  rejection: 'Rejection',
+  assessment: 'Assessment',
+  interview: 'Interview invite',
+  offer: 'Offer',
+  other: 'Reply',
+}
