@@ -4,7 +4,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config import get_settings
-from app.routers import auth, discovery, jobs, matching, preferences, profile, setup
+from app.routers import (
+    auth,
+    coach,
+    discovery,
+    jobs,
+    matching,
+    preferences,
+    profile,
+    setup,
+    tailor,
+)
 
 log = logging.getLogger("employexpress")
 
@@ -29,6 +39,8 @@ app.include_router(jobs.router)
 app.include_router(profile.router)
 app.include_router(discovery.router)
 app.include_router(matching.router)
+app.include_router(tailor.router)
+app.include_router(coach.router)
 
 
 @app.get("/api/health")

@@ -92,22 +92,6 @@ def resume_data(contact: ResumeContact | None, facts: list[Fact], fallback_name:
             children.setdefault(f.parent_id, []).append(f)
     top = [f for f in facts if f.parent_id is None]
 
-    def item(f: Fact) -> dict:
-        if f.kind == "achievement":
-            title, text = f.text, ""
-        else:
-            title, text = f.title, f.text
-        return {
-            "title": title,
-            "org": f.org,
-            "location": f.location,
-            "dates": date_range(f),
-            "url": f.url if f.kind != "link" else "",
-            "text": text,
-            "bullets": [c.text or c.title for c in children.get(f.id, [])],
-            "tags": f.tags if f.kind in ("role", "project") else [],
-        }
-
     sections = []
     for kind, title in SECTION_ORDER:
         items = [f for f in top if f.kind == kind]
@@ -120,10 +104,35 @@ def resume_data(contact: ResumeContact | None, facts: list[Fact], fallback_name:
         else:
             # Newest first: ongoing, then by end or start date.
             items.sort(key=lambda f: (f.current, f.end or f.start, f.start), reverse=True)
-            data = [item(f) for f in items]
+            data = [
+                entry_data(f, [c.text or c.title for c in children.get(f.id, [])]) for f in items
+            ]
         if data:
             sections.append({"kind": kind, "title": title, "items": data})
 
+    return {**header_data(contact, top, fallback_name), "sections": sections}
+
+
+def entry_data(f: Fact, bullets: list[str]) -> dict:
+    """One role, project, degree or certification as the template shows it."""
+    if f.kind == "achievement":
+        title, text = f.text, ""
+    else:
+        title, text = f.title, f.text
+    return {
+        "title": title,
+        "org": f.org,
+        "location": f.location,
+        "dates": date_range(f),
+        "url": f.url if f.kind != "link" else "",
+        "text": text,
+        "bullets": bullets,
+        "tags": f.tags if f.kind in ("role", "project") else [],
+    }
+
+
+def header_data(contact: ResumeContact | None, top: list[Fact], fallback_name: str) -> dict:
+    """Name, headline, contact line (with profile links) and summary."""
     c = contact or ResumeContact()
     links = [re.sub(r"^https?://(www\.)?", "", f.url) for f in top if f.kind == "link" and f.url]
     return {
@@ -131,7 +140,6 @@ def resume_data(contact: ResumeContact | None, facts: list[Fact], fallback_name:
         "headline": c.headline or "",
         "contact": [v for v in (c.email, c.phone, c.location) if v] + links,
         "summary": c.summary or "",
-        "sections": sections,
     }
 
 

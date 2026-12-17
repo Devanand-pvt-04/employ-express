@@ -592,3 +592,180 @@ class DigestPreview(BaseModel):
 class DigestTestResult(BaseModel):
     ok: bool
     message: str
+
+
+# --- tailoring (Milestone 5) -----------------------------------------------------------------
+
+
+class PlanBullet(BaseModel):
+    fact_id: int
+    text: str = Field(max_length=1000)
+
+
+class PlanItem(BaseModel):
+    fact_id: int
+    bullets: list[PlanBullet] = Field(default_factory=list, max_length=30)
+
+
+class PlanSkills(BaseModel):
+    fact_id: int
+    tags: list[str] = Field(default_factory=list, max_length=100)
+
+
+class TailorPlan(BaseModel):
+    """Which facts a tailored resume shows, in what order, with the text of each bullet."""
+
+    v: int = 1
+    summary: str = Field(default="", max_length=3000)
+    summary_fact_ids: list[int] = Field(default_factory=list, max_length=100)
+    items: list[PlanItem] = Field(default_factory=list, max_length=200)
+    skills: list[PlanSkills] = Field(default_factory=list, max_length=50)
+    extra_skills: list[str] = Field(default_factory=list, max_length=30)
+
+
+class BulletChange(BaseModel):
+    """What tailoring did to one bullet (fact_id) or the summary (fact_id None)."""
+
+    fact_id: int | None
+    original: str
+    text: str
+    note: str = ""  # why a rewrite was turned down
+
+
+class GapTerm(BaseModel):
+    term: str
+    required: bool
+    fact_ids: list[int] = []  # for missing but true: the facts that show it
+
+
+class GapReport(BaseModel):
+    present: list[GapTerm]
+    missing_true: list[GapTerm]
+    missing_untrue: list[GapTerm]
+
+
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    job_id: int | None
+    title: str
+    created_at: datetime
+    sent_at: datetime | None
+
+
+class TailorPreview(BaseModel):
+    job_id: int
+    title: str
+    company: str
+    used_ai: bool
+    plan: TailorPlan
+    master: dict  # the master resume, for the side-by-side diff
+    tailored: dict
+    changes: list[BulletChange]
+    gap: GapReport
+    warnings: list[str]
+    documents: list[DocumentOut]
+
+
+class RenderedPlan(BaseModel):
+    plan: TailorPlan
+    data: dict
+    gap: GapReport
+
+
+class TailoredDocument(DocumentOut):
+    plan: TailorPlan
+    data: dict
+    gap: GapReport | None = None
+
+
+class SentIn(BaseModel):
+    sent: bool = True
+
+
+# --- LinkedIn coach (Milestone 5) ------------------------------------------------------------
+
+
+class LinkedInPosition(BaseModel):
+    title: str = Field(default="", max_length=300)
+    company: str = Field(default="", max_length=300)
+    location: str = Field(default="", max_length=200)
+    start: str = ""
+    end: str = ""
+    current: bool = False
+    description: str = Field(default="", max_length=6000)
+
+
+class LinkedInProfile(BaseModel):
+    """What was read from the uploaded profile (COACH-1)."""
+
+    source: Literal["pdf", "export"] = "pdf"
+    name: str = Field(default="", max_length=200)
+    headline: str = Field(default="", max_length=400)
+    location: str = Field(default="", max_length=200)
+    about: str = Field(default="", max_length=6000)
+    skills: list[str] = Field(default_factory=list)
+    top_skills: list[str] = Field(default_factory=list)  # shown on the PDF's Top Skills
+    positions: list[LinkedInPosition] = Field(default_factory=list)
+    education: list[str] = Field(default_factory=list)
+    certifications: list[str] = Field(default_factory=list)
+
+
+class CoachEdit(BaseModel):
+    """One copy-paste edit for the profile, traceable to facts (COACH-4)."""
+
+    id: str
+    section: str  # Headline, About, Experience, Skills, Location, Education
+    title: str
+    current: str = ""
+    suggested: str = ""
+    why: str = ""
+    fact_ids: list[int] = []
+    applied_at: datetime | None = None
+
+
+class CoachIssue(BaseModel):
+    """A place where the fact bank, resume and LinkedIn disagree (COACH-5)."""
+
+    id: str
+    area: str  # title, dates, skills, location, missing
+    text: str
+    linkedin: str = ""
+    fact_bank: str = ""
+    fact_ids: list[int] = []
+    # What the user can do in the app: add LinkedIn's skills or position to the fact bank.
+    add_skills: list[str] = []
+    add_role: LinkedInPosition | None = None
+
+
+class JdSkill(BaseModel):
+    """How often a skill came up in the user's saved jobs (COACH-3)."""
+
+    skill: str
+    count: int
+    on_linkedin: bool
+    in_fact_bank: bool
+
+
+class CoachAudit(BaseModel):
+    id: int
+    created_at: datetime
+    profile: LinkedInProfile
+    edits: list[CoachEdit]
+    issues: list[CoachIssue]
+    jd_skills: list[JdSkill]
+    jd_basis: str
+    notes: list[str] = []
+
+
+class CoachEditIn(BaseModel):
+    applied: bool = True
+
+
+class CoachStatus(BaseModel):
+    last_audit_at: datetime | None
+    applied: int
+    edits: int
+    reminder: str  # why it's time to re-upload, or ""

@@ -97,3 +97,25 @@ def covers(job_skill: str, have: dict[str, str]) -> bool:
     return any(" " not in h and h in words for h in have) or any(
         " " in h and set(h.split()) <= words for h in have
     )
+
+
+# Common technology names, so skills can be found in a description the AI hasn't read and in
+# rewritten text. Generic knowledge, nothing about a user.
+VOCABULARY = sorted(
+    set(ALIASES.values())
+    | {
+        "python", "java", "javascript", "typescript", "go", "rust", "c++", "c#", "kotlin",
+        "swift", "scala", "ruby", "php", "sql", "bash", "html", "css",
+        "react", "angular", "vue", "next.js", "node.js", "express", "django", "flask",
+        "fastapi", "spring", "spring boot", "hibernate", ".net", "rails", "laravel",
+        "postgresql", "mysql", "sqlite", "mongodb", "redis", "cassandra", "dynamodb",
+        "elasticsearch", "kafka", "rabbitmq", "celery", "graphql", "grpc", "rest api",
+        "aws", "azure", "google cloud", "docker", "kubernetes", "terraform", "ansible",
+        "jenkins", "github actions", "ci/cd", "linux", "git", "nginx",
+        "microservices", "system design", "unit testing", "pytest", "junit", "selenium",
+        "machine learning", "deep learning", "pytorch", "tensorflow", "pandas", "numpy",
+        "spark", "airflow", "snowflake", "llm", "data structures and algorithms",
+        "android", "ios", "flutter", "react native", "tailwind", "redux", "webpack",
+        "oauth", "websockets", "agile", "jira", "figma",
+    }
+)  # fmt: skip
