@@ -253,6 +253,9 @@ function JobRow({
         )}
       </div>
       <div className="fact-actions">
+        <Link to={`/jobs/${job.id}/tailor`} className="button-link" title="A resume for this job, built from your fact bank">
+          Tailor resume
+        </Link>
         {job.url && (
           <a className="button-link" href={job.url} target="_blank" rel="noreferrer">
             Open posting

@@ -8,11 +8,11 @@ model (Groq's free plan by default, or any OpenAI-compatible API), and costs not
 run. There is no server to look after, and nothing runs on your laptop. It never
 logs in to LinkedIn or Naukri and never submits an application for you.
 
-> **Status: Milestone 4 (Matching and digest).** Accounts, Preferences, the Setup checklist,
+> **Status: Milestone 5 (Tailoring and coach).** Accounts, Preferences, the Setup checklist,
 > connection tests, the fact bank, the master resume PDF, the Claude prompt pack, the company
-> watch list, job alert emails, fit scores with reasons, the jobs inbox and the daily email and
-> Telegram digest work today. Tailoring and tracking arrive in later milestones (see
-> [Roadmap](#roadmap)).
+> watch list, job alert emails, fit scores with reasons, the jobs inbox, the daily email and
+> Telegram digest, tailored resumes per job and the LinkedIn coach work today. Tracking arrives
+> in Milestone 6 (see [Roadmap](#roadmap)).
 
 ## Deploy
 
@@ -145,6 +145,24 @@ Polling is polite: one request per company per day, a descriptive User-Agent, an
 anywhere. Jobs are shared between accounts on an instance only as postings; each person's
 inbox, alert jobs and statuses are their own.
 
+## What Milestone 5 includes
+
+**Tailor resume** on any job in the Jobs screen, and the **LinkedIn coach** screen.
+
+| Spec ID | What you get |
+| --- | --- |
+| TAIL-1 | One click builds a resume for the job: the bullets, projects and skills that match the job's terms come first, weaker bullets of older roles and the least relevant projects are left out, and (with an AI model) bullets and the summary are rewritten in the job's words. One AI call, well under a minute |
+| TAIL-2 | Every bullet is tied to the fact it came from. A truth check turns down any rewrite that adds a number, a skill or a technology name its facts don't state, and keeps your wording with the reason shown. The server runs the check again on save, so nothing untraceable can be saved |
+| TAIL-3 | The master and tailored resumes side by side, with word-level changes highlighted and bullets left out struck through. Switch any rewrite back to your wording. Nothing is saved until you press **Approve and save** |
+| TAIL-4 | Keyword gap report: the job's terms on the resume, true but missing (shown in your fact bank, for example in a project left out; tick to add to the skills), and skill gaps (not in your fact bank, so never added) |
+| TAIL-5 | Every saved version keeps the exact text it was rendered from and its fact ids, so its PDF is the same every time. Tick **Sent with my application** and that version is kept for good; Milestone 6's tracker links applications to it |
+| COACH-1 | Upload LinkedIn's **Save to PDF** file or the data export ZIP. The app never visits LinkedIn |
+| COACH-2 | Audit: headline with your current role, top skills and target role; About section length and numbers; missing roles and positions without descriptions; location; top (pinned) skills; education |
+| COACH-3 | The skills most asked for in the jobs you saved in the last 30 days (topped up with your best matches when you've saved few), marked on LinkedIn or not, in your fact bank or a skill gap |
+| COACH-4 | Copy-paste edits per section, each built from (and naming) your facts. Tick **Done on LinkedIn**; ticks carry over when you upload again or press **Check again** |
+| COACH-5 | Where the fact bank, resume and LinkedIn disagree: titles, dates, a missing current position, locations, and LinkedIn skills or positions not in your fact bank (one click adds them, if true) |
+| COACH-6 | The daily digest reminds you to re-upload a month after the last audit, or sooner (after a week) when skills your saved jobs keep asking for weren't there last time. At most one reminder a week |
+
 ## Development
 
 You can develop in a cloud dev environment (GitHub Codespaces, or a Claude Code cloud session);
@@ -190,17 +208,21 @@ backend/
     resume_parse.py   resume text to draft facts (AI, with a simple fallback)
     resume_pdf.py     master resume PDF via Typst
     prompt_pack.py    Claude prompt pack and reading Claude's reply
+    tailor.py         tailored resume: fact selection, AI rewrite, truth check, keyword gap
+    linkedin.py       reading a LinkedIn profile PDF or data export
+    coach.py          LinkedIn audit, consistency check, saved-job skills, re-upload reminder
     jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup, tick)
     discovery/        ATS adapters, alert email parsers, JD fetch, dedupe, the hourly run,
                       job-search feeds and proactive discovery (feeds.py, explore.py)
     backup.py         database dump and restore, upload to object storage
     libsql_dialect.py SQLAlchemy driver for Turso
     setup_steps.py    the setup checklist content
-    routers/          auth, preferences, setup, jobs, profile, discovery
+    routers/          auth, preferences, setup, jobs, profile, discovery, matching, tailor,
+                      coach
   migrations/         Alembic migrations
   tests/
 web/
-  src/pages/          Login, Jobs, Setup, Preferences, Profile
+  src/pages/          Login, Jobs, Tailor, Setup, Preferences, Profile, Coach
   src/discovery/      the Companies tab (watch list and suggestions)
   src/profile/        fact bank, import and prompt pack pieces of the Profile screen
   src/components/     TagInput, ConnectionCard
@@ -215,9 +237,9 @@ docker-compose.yml    optional local run: api + web (nginx) on a SQLite file
 1. **Foundation**: accounts, Preferences, Setup checklist, connection tests, cloud deploy.
 2. **Profile**: resume import, fact bank editor, master resume PDF, Claude prompt pack.
 3. **Discovery**: ATS adapters, alert email parsers, dedupe, company watch list.
-4. **Matching and digest** (this): JD parsing, fit score with reasons, jobs inbox, email and Telegram
+4. **Matching and digest**: JD parsing, fit score with reasons, jobs inbox, email and Telegram
    digest.
-5. **Tailoring and coach**: tailored resume with fact tracing, keyword gap, LinkedIn coach.
+5. **Tailoring and coach** (this): tailored resume with fact tracing, keyword gap, LinkedIn coach.
 6. **Tracking**: tracker board, email classifier, review queue, ghosting, instant alerts.
 
 ## Ground rules

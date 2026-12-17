@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import notify
+from app import coach, notify
 from app.config import Settings
 from app.discovery.store import now_utc
 from app.models import Company, Job, Match, MatchState, Preference, User
@@ -29,6 +29,7 @@ class Digest:
     telegram: str
     match_ids: list[int] = field(default_factory=list)
     more: int = 0
+    coach_note: str = ""  # a reminder to re-upload the LinkedIn profile (COACH-6)
 
 
 def tz_for(user: User, settings: Settings) -> ZoneInfo:
@@ -159,6 +160,22 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
     if inbox:
         text.append(f"Open your inbox: {inbox}")
         tg.append(f'<a href="{html.escape(inbox)}">Open your inbox</a>')
+    note = _coach_note(db, user)
+    coach_html = ""
+    if note:
+        link = f"{app}/coach" if app else ""
+        text += ["", "LinkedIn: " + note + (f" {link}" if link else "")]
+        tg.append(
+            "💼 "
+            + html.escape(note)
+            + (f' <a href="{html.escape(link)}">Open the coach</a>' if link else "")
+        )
+        coach_html = (
+            "<p style='border-top:1px solid #eee;padding-top:10px'>💼 "
+            + html.escape(note)
+            + (f" <a href='{html.escape(link)}'>Open the coach</a>" if link else "")
+            + "</p>"
+        )
     body = (
         "<div style='font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;"
         "max-width:640px;color:#1a1a1a'>"
@@ -166,6 +183,7 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         f"<table style='border-collapse:collapse'>{''.join(rows_html)}</table>"
         + (f"<p style='color:#555'>{html.escape(tail)}</p>" if tail else "")
         + (f"<p><a href='{html.escape(inbox)}'>Open your inbox</a></p>" if inbox else "")
+        + coach_html
         + "<p style='color:#888;font-size:12px'>Sent by EmployExpress. Change the time, size "
         "and minimum score under Preferences.</p></div>"
     )
@@ -176,7 +194,16 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         telegram="\n\n".join(tg),
         match_ids=[m.id for m, _, _ in rows],
         more=more,
+        coach_note=note,
     )
+
+
+def _coach_note(db: Session, user: User) -> str:
+    state = db.get(MatchState, user.id)
+    try:
+        return coach.reminder(db, user, state.coach_reminded_at if state else None)
+    except Exception:  # noqa: BLE001  a reminder never stops the digest
+        return ""
 
 
 def deliver(
@@ -212,6 +239,8 @@ def send_for(db: Session, user: User, settings: Settings, day: str) -> dict:
     if ok:
         for match in db.scalars(select(Match).where(Match.id.in_(digest.match_ids))):
             match.digested_at = now
+        if digest.coach_note:
+            state.coach_reminded_at = now
     state.digest_date = day
     state.digest_sent_at = now
     state.digest_ok = ok

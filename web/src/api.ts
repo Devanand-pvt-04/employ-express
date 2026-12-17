@@ -306,3 +306,137 @@ export function ago(iso: string | null): string {
   if (s < 129600) return `${Math.round(s / 3600)} h ago`
   return `${Math.round(s / 86400)} days ago`
 }
+
+/** POST a JSON body and open the PDF it returns in a new tab. */
+export async function openPdf(path: string, body: unknown): Promise<void> {
+  const tab = window.open('', '_blank')
+  const res = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    tab?.close()
+    const err = await res.json().catch(() => ({}))
+    throw new ApiError(res.status, detailToMessage(err.detail))
+  }
+  const url = URL.createObjectURL(await res.blob())
+  if (tab) tab.location.href = url
+  else window.location.href = url
+}
+
+// --- tailoring (Milestone 5) ---
+
+export type PlanBullet = { fact_id: number; text: string }
+export type TailorPlan = {
+  v: number
+  summary: string
+  summary_fact_ids: number[]
+  items: { fact_id: number; bullets: PlanBullet[] }[]
+  skills: { fact_id: number; tags: string[] }[]
+  extra_skills: string[]
+}
+export type ResumeEntry = {
+  title: string
+  org: string
+  location: string
+  dates: string
+  url: string
+  text: string
+  bullets: string[]
+  tags: string[]
+}
+export type ResumeSection =
+  | { kind: 'skill'; title: string; items: { title: string; tags: string[] }[] }
+  | { kind: 'achievement'; title: string; items: string[] }
+  | { kind: 'role' | 'project' | 'education' | 'certification'; title: string; items: ResumeEntry[] }
+export type ResumeData = {
+  name: string
+  headline: string
+  contact: string[]
+  summary: string
+  sections: ResumeSection[]
+}
+export type BulletChange = { fact_id: number | null; original: string; text: string; note: string }
+export type GapTerm = { term: string; required: boolean; fact_ids: number[] }
+export type GapReport = { present: GapTerm[]; missing_true: GapTerm[]; missing_untrue: GapTerm[] }
+export type SavedDocument = {
+  id: number
+  kind: string
+  job_id: number | null
+  title: string
+  created_at: string
+  sent_at: string | null
+}
+export type TailorPreview = {
+  job_id: number
+  title: string
+  company: string
+  used_ai: boolean
+  plan: TailorPlan
+  master: ResumeData
+  tailored: ResumeData
+  changes: BulletChange[]
+  gap: GapReport
+  warnings: string[]
+  documents: SavedDocument[]
+}
+export type RenderedPlan = { plan: TailorPlan; data: ResumeData; gap: GapReport }
+export type TailoredDocument = SavedDocument & { plan: TailorPlan; data: ResumeData; gap: GapReport | null }
+
+// --- LinkedIn coach (Milestone 5) ---
+
+export type LinkedInPosition = {
+  title: string
+  company: string
+  location: string
+  start: string
+  end: string
+  current: boolean
+  description: string
+}
+export type LinkedInProfile = {
+  source: 'pdf' | 'export'
+  name: string
+  headline: string
+  location: string
+  about: string
+  skills: string[]
+  top_skills: string[]
+  positions: LinkedInPosition[]
+  education: string[]
+  certifications: string[]
+}
+export type CoachEdit = {
+  id: string
+  section: string
+  title: string
+  current: string
+  suggested: string
+  why: string
+  fact_ids: number[]
+  applied_at: string | null
+}
+export type CoachIssue = {
+  id: string
+  area: string
+  text: string
+  linkedin: string
+  fact_bank: string
+  fact_ids: number[]
+  add_skills: string[]
+  add_role: LinkedInPosition | null
+}
+export type JdSkill = { skill: string; count: number; on_linkedin: boolean; in_fact_bank: boolean }
+export type CoachAudit = {
+  id: number
+  created_at: string
+  profile: LinkedInProfile
+  edits: CoachEdit[]
+  issues: CoachIssue[]
+  jd_skills: JdSkill[]
+  jd_basis: string
+  notes: string[]
+}
+export type CoachStatus = { last_audit_at: string | null; applied: number; edits: number; reminder: string }

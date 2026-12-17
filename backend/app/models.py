@@ -371,6 +371,10 @@ class MatchState(Base):
     digest_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     digest_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)
     digest_message: Mapped[str] = mapped_column(Text, default="")
+    # When a digest last reminded the user to re-upload their LinkedIn profile (COACH-6).
+    coach_reminded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
 
 # --- Proactive discovery ---------------------------------------------------------------------
@@ -393,3 +397,34 @@ class SourceState(Base):
     # Totals over every run: results read, and jobs that joined the inbox.
     results: Mapped[int] = mapped_column(Integer, default=0)
     added: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# --- Tailoring and LinkedIn coach (Milestone 5) -----------------------------------------------
+
+DOCUMENT_KINDS = ("tailored_resume", "linkedin_audit")
+
+
+class Document(Base):
+    """A saved version of something generated for the user: a tailored resume the user
+    approved (TAIL-3, TAIL-5) or a LinkedIn profile audit (COACH-2 to COACH-4).
+
+    The content is stored, not a file: a tailored resume keeps the exact text it was rendered
+    from, so its PDF can be produced again byte for byte, and the fact ids every line came from.
+    """
+
+    __tablename__ = "documents"
+    __table_args__ = (Index("ix_documents_user_kind", "user_id", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL"), default=None, index=True
+    )
+    title: Mapped[str] = mapped_column(String(300), default="")
+    fact_ids: Mapped[list] = mapped_column(JSON, default=list)
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    # When the user said they sent this version with an application. A sent version is kept
+    # as it is: it can't be deleted.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
