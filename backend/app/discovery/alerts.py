@@ -76,10 +76,57 @@ def _linkedin(url: str):
     return None
 
 
+_NAUKRI_JOB = re.compile(r"naukri\.com/(?:jd/)?job-listings-([a-z0-9-]+?)-(\d{9,})(?![\d])", re.I)
+
+
 def _naukri(url: str):
-    if m := re.search(rf"(naukri\.com/job-listings-{_TAIL}?-(\d{{9,}}))", url):
-        return m.group(2), "https://www." + m.group(1)
+    # Alerts link to naukri.com/jd/job-listings-<slug>-<id>; older ones to /job-listings-...
+    if m := _NAUKRI_JOB.search(url):
+        slug = m.group(1).lower()
+        return m.group(2), f"https://www.naukri.com/job-listings-{slug}-{m.group(2)}"
     return None
+
+
+_NAUKRI_YEARS = re.compile(r"-(\d+)-to-(\d+)-years?$")
+
+
+def naukri_slug_title(url: str, lines: list[str]) -> str:
+    """A Naukri job's title from its link, for cards whose title isn't its own text.
+
+    The link's slug is "<title>-<company>-<locations>-<min>-to-<max>-years", so the title is the
+    slug before the first card line (the company) found in it."""
+    m = _NAUKRI_JOB.search(url)
+    if not m:
+        return ""
+    core = _NAUKRI_YEARS.sub("", m.group(1).lower())
+    for line in lines:
+        words = re.sub(r"[^a-z0-9]+", "-", fold(line)).strip("-").split("-")
+        for n in range(len(words), 0, -1):
+            probe = "-".join(words[:n])
+            if len(probe) >= 3 and (at := core.find("-" + probe + "-")) > 0:
+                return _slug_words(core[:at])
+            if len(probe) >= 3 and core.endswith("-" + probe):
+                return _slug_words(core[: -len(probe) - 1])
+    return ""
+
+
+def _slug_words(slug: str) -> str:
+    words = [w for w in slug.split("-") if w]
+    return " ".join(
+        w
+        if w in _SMALL and i
+        else _CASED.get(w) or (w.upper() if w in _ACRONYMS or len(w) == 1 else w.capitalize())
+        for i, w in enumerate(words)
+    )
+
+
+_SMALL = {"and", "or", "of", "for", "in", "the", "to", "with", "at"}
+_ACRONYMS = {
+    "ai", "ml", "ui", "ux", "qa", "hr", "it", "sde", "sdet", "api", "aws", "gcp", "sql", "dba",
+    "erp", "sap", "crm", "seo", "bi", "etl", "iot", "ar", "vr", "nlp", "llm", "php", "mern",
+    "mean", "sre", "gis", "plc", "rpa", "tl", "vp", "cto", "ii", "iii",
+}  # fmt: skip
+_CASED = {"devops": "DevOps", "ios": "iOS", "net": ".NET", "javascript": "JavaScript"}
 
 
 def _indeed(url: str):
@@ -188,7 +235,13 @@ def looks_like_location(line: str) -> bool:
 
 def _useful(line: str) -> bool:
     line = line.strip(" \t-•·|")
-    return bool(line) and len(line) <= 120 and not _GENERIC.match(line) and "http" not in line
+    return (
+        bool(line)
+        and len(line) <= 120
+        and not _GENERIC.match(line)
+        and "http" not in line
+        and not re.fullmatch(r"[\d.,()+★*/ ]+", line)  # a rating such as "3.8" or "(120)"
+    )
 
 
 def fill_from_lines(job: AlertJob, lines: list[str], title_hint: str = "") -> None:
@@ -232,7 +285,12 @@ def _card(anchor: Tag, key: str, keys_in: dict[int, set[str]]) -> Tag:
 
 
 def _anchor_text(a: Tag) -> str:
-    """The link's own text; a logo's alt text doesn't count (it's usually the company)."""
+    """The link's own text; a logo's alt text doesn't count (it's usually the company). A link
+    that wraps a whole card (Naukri does this) has no title of its own."""
+    if a.find(["table", "tr", "td", "div", "p", "li"]) is not None:
+        return ""
+    if len(a.get_text("\n", strip=True).splitlines()) > 2:
+        return ""
     return " ".join(a.get_text(" ", strip=True).split())
 
 
@@ -292,6 +350,8 @@ def _from_html(markup: str) -> tuple[list[AlertJob], str]:
         lines = [ln for ln in card.get_text("\n", strip=True).splitlines() if ln.strip()]
         # The title is the first useful anchor text: in alert cards the title is the link.
         hint = next(iter(titles.get(key, [])), "")
+        if not hint and job.site == "naukri":
+            hint = naukri_slug_title(job.url, lines)
         fill_from_lines(job, lines, hint)
         first_anchor[key].append(f" [JOB {n}]")
     return [jobs[k] for k in order], html_to_text(str(soup))
@@ -367,11 +427,61 @@ def parse_alert(raw: bytes | str) -> ParsedAlert:
     )
 
 
+def from_job_site(sender: str) -> str | None:
+    """The job site an address belongs to (naukri for info@naukri.com), else None."""
+    domain = sender.rsplit("@", 1)[-1].lower()
+    for d, site in SENDER_DOMAINS.items():
+        if domain == d or domain.endswith("." + d):
+            return site
+    return None
+
+
+# Job sites also send safety notices, tips, offers and account mail. These carry no jobs, so
+# they're skipped quietly instead of being reported as alerts that couldn't be read.
+_PROMO = re.compile(
+    r"\bsaf(?:e|er|ety)\b|\bfraud|\bscam|\bfake\b|\btips?\b|\bhow to\b|\bguide\b|webinar|"
+    r"\bpremium\b|upgrade|subscri|discount|\d+% off|\bsale\b|\boffer (?:ends|expires)|"
+    r"\bcourses?\b|\blearn|certific|resume (?:score|writ|service|makeover|tips)|"
+    r"profile (?:views?|strength|performance|is (?:popular|incomplete)|score|update)|"
+    r"(?:viewed|visited) your profile|update your (?:profile|resume)|"
+    r"verif(?:y|ication)|\botp\b|password|sign[- ]?in|log ?in\b|new device|"
+    r"skill test|survey|feedback|newsletter|recruiters? (?:are )?(?:view|search)|"
+    r"salary (?:insights|calculator)|ambitionbox|data (?:archive|download)|terms|privacy|"
+    r"happy (?:new year|diwali|holidays)|wish(?:es)?\b",
+    re.I,
+)
+
+
+def is_promo(alert: ParsedAlert) -> bool:
+    """A job site's email that isn't about jobs: a safety notice, tips, an offer, account mail."""
+    return (
+        not alert.jobs
+        and from_job_site(alert.sender) is not None
+        and bool(_PROMO.search(alert.subject))
+    )
+
+
 def looks_like_alert(alert: ParsedAlert) -> bool:
     """An email from a job site about jobs, even though no job links were found in it."""
-    domain = alert.sender.rsplit("@", 1)[-1]
-    from_site = any(domain == d or domain.endswith("." + d) for d in SENDER_DOMAINS)
-    return from_site and bool(re.search(r"\bjobs?\b|hiring|opening|role", alert.subject, re.I))
+    if from_job_site(alert.sender) is None or is_promo(alert):
+        return False
+    return bool(re.search(r"\bjobs?\b|hiring|opening|role", alert.subject, re.I))
+
+
+# A job site confirming an application the user made there ("You applied for 1 job on 16 Dec"
+# from Naukri, "Deva, your application was sent to Acme" from LinkedIn). These go to the
+# application tracker, not the job inbox.
+_APPLIED = re.compile(
+    r"^(?:.{0,40},\s*)?you(?:'ve| have)? (?:successfully )?applied (?:for|to)\b|"
+    r"your application (?:was|has been) (?:sent|submitted) to\b|"
+    r"application (?:sent|submitted) successfully|"
+    r"\bapplied successfully\b|successfully applied",
+    re.I,
+)
+
+
+def is_apply_confirmation(alert: ParsedAlert) -> bool:
+    return from_job_site(alert.sender) is not None and bool(_APPLIED.search(alert.subject.strip()))
 
 
 AI_SYSTEM = (

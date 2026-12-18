@@ -224,6 +224,35 @@ def test_inbox_read_tracks_application_emails(db, settings, monkeypatch):
     assert app.state == "interview"
 
 
+def test_applied_on_site_moves_a_saved_application(db):
+    user = make_user(db)
+    job, _ = make_job(db, user)
+    app = track(db, user, job, state="applying")
+    raw = raw_email("You applied for 1 job on 16 Dec", "Backend Engineer at Acme Labs",
+                    "Naukri <info@naukri.com>", "<ap1@naukri.com>")  # fmt: skip
+    assert inbox.applied_on_site(db, user, raw, [job.id]) == "applied"
+    db.refresh(app)
+    assert app.state == "applied" and app.applied_at.day == 16
+    assert inbox.applied_on_site(db, user, raw, [job.id]) is None  # read once only
+
+
+def test_applied_on_site_asks_when_auto_moves_are_off_or_jobs_unread(db):
+    user = make_user(db)
+    pref = db.get(Preference, user.id) or Preference(user_id=user.id)
+    pref.auto_move_status = False
+    db.add(pref)
+    job, _ = make_job(db, user)
+    app = track(db, user, job, state="saved")
+    raw = raw_email("You applied for 1 job on 16 Dec", "x", "info@naukri.com", "<ap2@x>")
+    assert inbox.applied_on_site(db, user, raw, [job.id]) == "review"
+    db.refresh(app)
+    assert app.state == "saved"
+    raw = raw_email("You applied for 2 jobs on 17 Dec", "x", "info@naukri.com", "<ap3@x>")
+    assert inbox.applied_on_site(db, user, raw, []) == "review"
+    event = db.scalar(select(ApplicationEvent).where(ApplicationEvent.email_msg_id == "<ap3@x>"))
+    assert event.needs_review and event.application_id is None
+
+
 # --- the API: tracking, timeline, review queue -------------------------------------------------
 
 

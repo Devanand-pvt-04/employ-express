@@ -1,0 +1,21 @@
+From: Naukri <info@naukri.com>
+To: deva.jobs@example.com
+Subject: You applied for 1 job on 16 Dec
+Message-ID: <applied-1@naukri.com>
+Date: Tue, 16 Dec 2026 20:30:00 +0530
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Hi Devanand, here are the jobs you applied for on 16 Dec.</p>
+<table><tr><td>
+ <a href="https://www.naukri.com/jd/job-listings-associate-software-engineer-nimbus-cloud-systems-hyderabad-0-to-2-years-161226301234?src=applyConfirmation">
+  <table><tr><td>Associate Software Engineer</td></tr>
+   <tr><td>Nimbus Cloud Systems</td></tr>
+   <tr><td>0-2 Yrs</td></tr>
+   <tr><td>Hyderabad</td></tr>
+  </table>
+ </a>
+</td></tr></table>
+<a href="https://www.naukri.com/mnjuser/applies">Track your applies</a>
+</body></html>

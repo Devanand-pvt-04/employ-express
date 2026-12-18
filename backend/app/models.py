@@ -355,6 +355,9 @@ class MailCursor(Base):
     jobs_found: Mapped[int] = mapped_column(Integer, default=0)
     # Alert emails whose jobs couldn't be read, newest first: [{"subject","from","at"}]
     unparsed: Mapped[list] = mapped_column(JSON, default=list)
+    # Which version of the email parsers read the inbox. A newer one re-reads recent mail once,
+    # so emails an older one couldn't read get another try.
+    parser_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 # --- Matching and digest (Milestone 4) -----------------------------------------------------
