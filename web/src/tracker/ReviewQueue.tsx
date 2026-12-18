@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ago, api, EMAIL_KINDS, send, STATE_LABELS } from '../api'
 import type { AppChoice, AppState, ReviewItem, TrackerBoard } from '../api'
 
@@ -101,7 +100,8 @@ function Item({ item, all, onDone }: { item: ReviewItem; all: AppChoice[]; onDon
   )
 }
 
-export default function ReviewPage() {
+/** Tracker › Emails to review: replies the app wasn't sure how to file. */
+export default function ReviewQueue({ onChanged }: { onChanged: () => void }) {
   const [items, setItems] = useState<ReviewItem[] | null>(null)
   const [all, setAll] = useState<AppChoice[]>([])
   const [error, setError] = useState('')
@@ -122,24 +122,27 @@ export default function ReviewPage() {
   }, [load])
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Review</h1>
-          <p className="muted">
-            Emails from your job inbox that look like they're about an application, but the app wasn't sure which one or
-            what they mean. Accept to file them in the <Link to="/tracker">tracker</Link>, or ignore them.
-          </p>
-        </div>
-      </div>
+    <>
+      <p className="muted small">
+        Emails from your job inbox that look like they're about an application, but the app wasn't sure which one or
+        what they mean. Accept to file them on the board, or ignore them.
+      </p>
       {error && <p className="result error">{error}</p>}
       {items === null && !error && <p className="muted">Loading…</p>}
-      {items?.length === 0 && <p className="muted card">Nothing to review.</p>}
+      {items?.length === 0 && <p className="muted card">Nothing to review. You're all caught up.</p>}
       <ul className="review-list">
         {items?.map((it) => (
-          <Item key={it.id} item={it} all={all} onDone={load} />
+          <Item
+            key={it.id}
+            item={it}
+            all={all}
+            onDone={() => {
+              load()
+              onChanged()
+            }}
+          />
         ))}
       </ul>
-    </div>
+    </>
   )
 }

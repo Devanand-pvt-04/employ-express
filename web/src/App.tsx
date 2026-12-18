@@ -1,22 +1,28 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { api } from './api'
 import type { TrackerSummary } from './api'
 import { useAuth } from './auth'
 import CoachPage from './pages/Coach'
 import JobsPage from './pages/Jobs'
 import Login from './pages/Login'
-import PreferencesPage from './pages/Preferences'
 import ProfilePage from './pages/Profile'
-import ReviewPage from './pages/Review'
-import SetupPage from './pages/Setup'
+import SettingsPage from './pages/Settings'
 import TailorPage from './pages/Tailor'
+import TodayPage from './pages/Today'
 import TrackerPage from './pages/Tracker'
+
+/** Old addresses (bookmarks, links in digests sent before the redesign) still land somewhere. */
+function LegacyPreferences() {
+  const [params] = useSearchParams()
+  return <Navigate to={params.get('tab') === 'companies' ? '/settings/companies' : '/settings/search'} replace />
+}
 
 export default function App() {
   const { user, loading, logout } = useAuth()
   const location = useLocation()
   const [summary, setSummary] = useState<TrackerSummary | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
     if (!user) return
@@ -33,51 +39,69 @@ export default function App() {
     )
   }
 
+  const trackerAttention = (summary?.follow_ups_due ?? 0) + (summary?.review ?? 0)
+
   return (
     <div className="shell">
       <header className="topbar">
-        <span className="brand">EmployExpress</span>
-        <nav>
+        <NavLink to="/today" className="brand">
+          EmployExpress
+        </NavLink>
+        <button
+          className="menu-button"
+          aria-expanded={menuOpen}
+          aria-controls="main-nav"
+          onClick={() => setMenuOpen(!menuOpen)}
+        >
+          {menuOpen ? 'Close' : 'Menu'}
+          {!menuOpen && trackerAttention > 0 && <span className="dot" aria-hidden />}
+        </button>
+        <nav id="main-nav" className={menuOpen ? 'open' : ''} aria-label="Main" onClick={() => setMenuOpen(false)}>
+          <NavLink to="/today">Today</NavLink>
           <NavLink to="/jobs">Jobs</NavLink>
           <NavLink to="/tracker">
             Tracker
-            {!!summary?.follow_ups_due && (
-              <span className="badge" title="Follow-ups due">
-                {summary.follow_ups_due}
+            {trackerAttention > 0 && (
+              <span
+                className={`badge ${summary?.review ? 'badge-bad' : ''}`}
+                title={[
+                  summary?.review ? `${summary.review} emails to review` : '',
+                  summary?.follow_ups_due ? `${summary.follow_ups_due} follow-ups due` : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
+              >
+                {trackerAttention}
               </span>
             )}
           </NavLink>
-          <NavLink to="/review">
-            Review
-            {!!summary?.review && (
-              <span className="badge badge-bad" title="Emails waiting for review">
-                {summary.review}
-              </span>
-            )}
-          </NavLink>
-          <NavLink to="/setup">Setup</NavLink>
-          <NavLink to="/preferences">Preferences</NavLink>
           <NavLink to="/profile">Profile</NavLink>
-          <NavLink to="/coach">LinkedIn coach</NavLink>
+          <NavLink to="/coach">LinkedIn</NavLink>
+          <NavLink to="/settings">Settings</NavLink>
+          <div className="who">
+            <span className="muted">{user.display_name || user.email}</span>
+            <button className="link" onClick={logout}>
+              Sign out
+            </button>
+          </div>
         </nav>
-        <div className="who">
-          <span className="muted">{user.display_name || user.email}</span>
-          <button className="link" onClick={logout}>
-            Sign out
-          </button>
-        </div>
       </header>
       <main>
         <Routes>
+          <Route path="/today" element={<TodayPage />} />
           <Route path="/jobs" element={<JobsPage />} />
           <Route path="/jobs/:id/tailor" element={<TailorPage />} />
           <Route path="/tracker" element={<TrackerPage />} />
-          <Route path="/review" element={<ReviewPage />} />
+          <Route path="/tracker/review" element={<TrackerPage />} />
           <Route path="/coach" element={<CoachPage />} />
-          <Route path="/setup" element={<SetupPage />} />
-          <Route path="/preferences" element={<PreferencesPage />} />
           <Route path="/profile" element={<ProfilePage />} />
-          <Route path="*" element={<Navigate to="/setup" replace />} />
+          <Route path="/settings" element={<Navigate to="/settings/search" replace />} />
+          <Route path="/settings/:tab" element={<SettingsPage />} />
+          <Route path="/review" element={<Navigate to="/tracker/review" replace />} />
+          <Route path="/setup" element={<Navigate to="/settings/connections" replace />} />
+          <Route path="/preferences" element={<LegacyPreferences />} />
+          <Route path="/login" element={<Navigate to="/today" replace />} />
+          <Route path="*" element={<Navigate to="/today" replace />} />
         </Routes>
       </main>
     </div>

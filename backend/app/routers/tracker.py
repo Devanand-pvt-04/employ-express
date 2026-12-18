@@ -61,9 +61,17 @@ def _doc_out(doc: Document | None) -> AppDocument | None:
 
 
 def _out(
-    db: Session, app: Application, job: Job, company: Company, review: int = 0
+    db: Session,
+    app: Application,
+    job: Job,
+    company: Company,
+    review: int = 0,
+    docs: dict[int, Document] | None = None,
 ) -> ApplicationOut:
-    doc = db.get(Document, app.document_id) if app.document_id else None
+    if docs is not None:
+        doc = docs.get(app.document_id) if app.document_id else None
+    else:
+        doc = db.get(Document, app.document_id) if app.document_id else None
     return ApplicationOut(
         id=app.id, job_id=job.id, title=job.title, company=company.name,
         location=job.location, url=job.url, job_closed=job.closed_at is not None,
@@ -123,6 +131,13 @@ def board(user: User = Depends(current_user), db: Session = Depends(get_db)):
         .order_by(Application.last_event_at.desc(), Application.id.desc())
     ).all()
     counts = _review_counts(db, user)
+    # One query for every resume version on the board, not one per card.
+    doc_ids = {a.document_id for a, _, _ in rows if a.document_id}
+    docs = (
+        {d.id: d for d in db.scalars(select(Document).where(Document.id.in_(doc_ids)))}
+        if doc_ids
+        else {}
+    )
     tracked = {a.job_id for a, _, _ in rows}
     saved = db.execute(
         select(Match, Job, Company)
@@ -133,7 +148,7 @@ def board(user: User = Depends(current_user), db: Session = Depends(get_db)):
     ).all()
     review = db.scalar(select(func.count()).select_from(_pending_review(db, user.id).subquery()))
     return TrackerBoard(
-        applications=[_out(db, a, j, c, counts.get(a.id, 0)) for a, j, c in rows],
+        applications=[_out(db, a, j, c, counts.get(a.id, 0), docs) for a, j, c in rows],
         saved_jobs=[
             SavedJobOut(
                 job_id=j.id,

@@ -905,3 +905,68 @@ class ReviewAction(BaseModel):
 class TrackerSummary(BaseModel):
     review: int
     follow_ups_due: int
+
+
+# --- Today page ------------------------------------------------------------------------
+
+
+class HomeSetup(BaseModel):
+    done: int
+    required: int
+    next_key: str | None
+    next_title: str | None
+    has_roles: bool
+
+
+class HomeCounts(BaseModel):
+    good_matches: int  # open, untracked jobs at or above the digest threshold
+    unread_matches: int  # ...of which not opened yet
+    follow_ups_due: int
+    review: int
+    active_applications: int
+    upcoming_interviews: int
+
+
+class HomeApp(BaseModel):
+    application_id: int
+    title: str
+    company: str
+    state: str
+    applied_at: datetime | None
+    follow_up_at: datetime | None
+
+
+class HomeInterview(BaseModel):
+    application_id: int
+    title: str
+    company: str
+    at: datetime
+    round: str
+
+
+class HomeDigest(BaseModel):
+    enabled: bool
+    channels: list[str]
+    next_at: datetime | None
+    sent_at: datetime | None
+    ok: bool | None
+    message: str
+
+
+class HomeInbox(BaseModel):
+    configured: bool
+    last_run_at: datetime | None
+    last_ok: bool | None
+    message: str
+
+
+class HomeOut(BaseModel):
+    setup: HomeSetup
+    counts: HomeCounts
+    top_matches: list[JobOut]
+    follow_ups: list[HomeApp]
+    interviews: list[HomeInterview]
+    digest: HomeDigest
+    inbox: HomeInbox
+    ai_available: bool
+    threshold: int

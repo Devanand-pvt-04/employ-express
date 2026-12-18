@@ -31,7 +31,7 @@ Once a day per person, the hourly `tick` runs each target role (the first 3) in 
 | Jooble | Free key from Jooble's API page | 100 requests a day | Uses about 6 a day |
 | Himalayas | None | Shared public allowance | Remote jobs open to people in your country. Only when remote work is one of your work modes. Sends the full description, and the apply link is often the company's own ATS |
 
-Keys are entered on the **Setup** page, stored encrypted like the other secrets, and tested
+Keys are entered under **Settings › Connections**, stored encrypted like the other secrets, and tested
 with one small search.
 
 ### 2. Explore boards (DISC-9)

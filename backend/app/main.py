@@ -8,6 +8,7 @@ from app.routers import (
     auth,
     coach,
     discovery,
+    home,
     jobs,
     matching,
     preferences,
@@ -43,6 +44,7 @@ app.include_router(matching.router)
 app.include_router(tailor.router)
 app.include_router(coach.router)
 app.include_router(tracker.router)
+app.include_router(home.router)
 
 
 @app.get("/api/health")

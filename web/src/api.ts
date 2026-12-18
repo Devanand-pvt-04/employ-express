@@ -20,12 +20,23 @@ function detailToMessage(detail: unknown): string {
   return 'Something went wrong'
 }
 
+/** Fired when the session cookie has expired, so the app can show the sign-in page instead of
+ * a page full of errors. */
+export const UNAUTHORIZED_EVENT = 'ee:unauthorized'
+
+function checkSession(path: string, res: Response) {
+  if (res.status === 401 && !path.startsWith('/api/auth/')) {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  }
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   })
+  checkSession(path, res)
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiError(res.status, detailToMessage(body.detail))
@@ -101,6 +112,7 @@ export type CheckResult = { ok: boolean; message: string; detail: string | null 
 /** POST a file as multipart form data (the JSON helpers above can't). */
 export async function upload<T>(path: string, form: FormData): Promise<T> {
   const res = await fetch(path, { method: 'POST', credentials: 'same-origin', body: form })
+  checkSession(path, res)
   const body = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiError(res.status, detailToMessage(body.detail))
   return body as T
@@ -531,4 +543,57 @@ export const EMAIL_KINDS: Record<string, string> = {
   interview: 'Interview invite',
   offer: 'Offer',
   other: 'Reply',
+}
+
+// --- Today page ---
+
+export type HomeApp = {
+  application_id: number
+  title: string
+  company: string
+  state: AppState
+  applied_at: string | null
+  follow_up_at: string | null
+}
+export type HomeInterview = { application_id: number; title: string; company: string; at: string; round: string }
+export type Home = {
+  setup: { done: number; required: number; next_key: string | null; next_title: string | null; has_roles: boolean }
+  counts: {
+    good_matches: number
+    unread_matches: number
+    follow_ups_due: number
+    review: number
+    active_applications: number
+    upcoming_interviews: number
+  }
+  top_matches: JobItem[]
+  follow_ups: HomeApp[]
+  interviews: HomeInterview[]
+  digest: {
+    enabled: boolean
+    channels: string[]
+    next_at: string | null
+    sent_at: string | null
+    ok: boolean | null
+    message: string
+  }
+  inbox: { configured: boolean; last_run_at: string | null; last_ok: boolean | null; message: string }
+  ai_available: boolean
+  threshold: number
+}
+
+/** A server time (UTC ISO, with or without an offset) as a Date. */
+export function parseTime(iso: string): Date {
+  return new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z')
+}
+
+/** "Fri 20 Dec, 3:00 pm" in the browser's timezone. */
+export function when(iso: string): string {
+  return parseTime(iso).toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
 }

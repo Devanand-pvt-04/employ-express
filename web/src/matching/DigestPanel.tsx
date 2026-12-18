@@ -58,7 +58,7 @@ export default function DigestPanel({ dirty }: { dirty: boolean }) {
       </p>
       {missing.length > 0 && (
         <p className="muted small">
-          Not connected yet: {missing.join(' and ')}. Connect on <Link to="/setup">Setup</Link>.
+          Not connected yet: {missing.join(' and ')}. Connect them under <Link to="/settings/connections">Connections</Link>.
         </p>
       )}
       <div className="actions">

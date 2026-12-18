@@ -62,9 +62,15 @@ const CONFIG: Record<
   },
 }
 
-type Props = { conn: Connection; onChange: (c: Connection) => void; onTested: () => void }
+type Props = {
+  conn: Connection
+  onChange: (c: Connection) => void
+  onTested: () => void
+  /** Inside a setup step: no card frame. */
+  bare?: boolean
+}
 
-export default function ConnectionCard({ conn, onChange, onTested }: Props) {
+export default function ConnectionCard({ conn, onChange, onTested, bare = false }: Props) {
   const cfg = CONFIG[conn.kind]
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(cfg.fields.map((f) => [f.key, String(conn.settings[f.key] ?? '')])),
@@ -122,7 +128,7 @@ export default function ConnectionCard({ conn, onChange, onTested }: Props) {
     })
 
   return (
-    <section className="card conn">
+    <section className={bare ? 'conn conn-bare' : 'card conn'}>
       <div className="conn-head">
         <h3>{cfg.title}</h3>
         <span
@@ -132,7 +138,7 @@ export default function ConnectionCard({ conn, onChange, onTested }: Props) {
           {result === null ? 'Not tested' : result.ok ? 'Working' : 'Failing'}
         </span>
       </div>
-      <p className="muted small">{cfg.blurb}</p>
+      {!bare && <p className="muted small">{cfg.blurb}</p>}
       <div className="grid2">
         {cfg.fields.map((f) => (
           <label key={f.key}>

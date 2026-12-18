@@ -32,7 +32,7 @@ export default function Login() {
     try {
       if (mode === 'login') await login(email, password)
       else await register(email, password, name)
-      navigate('/setup')
+      navigate(mode === 'register' ? '/settings/connections' : '/today')
     } catch (err) {
       setError((err as Error).message)
     } finally {
