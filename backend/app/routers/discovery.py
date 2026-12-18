@@ -459,15 +459,24 @@ def list_jobs(
         )
     else:
         stmt = stmt.order_by(Job.first_seen.desc(), Job.id.desc())
-    rows = db.execute(stmt).all()
-    if roles_only:
-        terms = _role_terms(db, user)
-        if terms:
-            rows = [
-                r for r in rows if any(t <= set(normalize_title(r[0].title).split()) for t in terms)
-            ]
-    total = len(rows)
-    page = rows[offset : offset + limit]
+    terms = _role_terms(db, user) if roles_only else []
+    if terms:
+        # Title fit isn't expressible in SQL, so read only ids and titles to filter on, then
+        # load the one page that's shown.
+        ids = [
+            job_id
+            for job_id, title in db.execute(stmt.with_only_columns(Job.id, Job.title)).all()
+            if any(t <= set(normalize_title(title).split()) for t in terms)
+        ]
+        total = len(ids)
+        wanted = ids[offset : offset + limit]
+        by_id = {r[0].id: r for r in db.execute(stmt.where(Job.id.in_(wanted))).all()}
+        page = [by_id[i] for i in wanted if i in by_id]
+    else:
+        # Count and page in the database: on Turso every row read is billed and travels over
+        # HTTP, and an inbox grows by hundreds of jobs a week.
+        total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+        page = db.execute(stmt.limit(limit).offset(offset)).all()
     srcs = _sources(db, [j.id for j, _, _ in page], user)
     apps = _applications(db, user, [j.id for j, _, _ in page])
     items = [JobOut(**_job_out(j, c, m, srcs.get(j.id, []), apps.get(j.id))) for j, c, m in page]
