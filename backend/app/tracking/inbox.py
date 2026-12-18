@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import llm
-from app.discovery.alerts import _bodies
+from app.discovery.alerts import _bodies, forwarded
 from app.discovery.store import now_utc
 from app.discovery.text import clip, html_to_text
 from app.models import (
@@ -51,6 +51,9 @@ def parse(raw: bytes) -> Email:
         subject=str(msg.get("Subject") or "")[:300],
         text=text,
     )
+    # A forward reads as the original email: who sent it is what links it to a company.
+    if fwd := forwarded(mail.subject, text):
+        mail.sender, mail.sender_name, mail.subject = fwd.sender, fwd.sender_name, fwd.subject[:300]
     try:
         mail.sent_at = parsedate_to_datetime(str(msg.get("Date")))
     except (TypeError, ValueError, IndexError):
@@ -94,9 +97,11 @@ def handle(
     ask=None,
     apps: list[Target] | None = None,
     skip_from: set[str] | None = None,
+    app_hint: int | None = None,
 ) -> str | None:
     """Read one email. Returns what was done: moved / review / reply, or None when the email
-    isn't about an application."""
+    isn't about an application. `app_hint` is the application the email is surely about (its
+    job link points at that application's job)."""
     apps = targets(db, user.id) if apps is None else apps
     if not apps:
         return None
@@ -112,6 +117,8 @@ def handle(
     except llm.LLMError as exc:
         log.info("AI couldn't read an email: %s", exc)
         verdict = classify(mail, apps, None)
+    if app_hint is not None and any(t.id == app_hint for t in apps):
+        verdict.application_id, verdict.linked_sure = app_hint, True
     if verdict.kind == "other" and verdict.application_id is None:
         return None
     if verdict.kind == "other" and not verdict.linked_sure:

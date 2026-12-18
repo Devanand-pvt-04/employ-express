@@ -392,6 +392,45 @@ def _from_plain(text: str) -> tuple[list[AlertJob], str]:
     return list(jobs.values()), marked
 
 
+@dataclass
+class Forwarded:
+    """Who sent an email the user forwarded to the job inbox, from the forward's header."""
+
+    sender: str  # address, lowercase
+    sender_name: str
+    subject: str
+
+
+_FWD_SUBJECT = re.compile(r"^\s*(?:(?:fwd?|fw)\s*:\s*)+", re.I)
+_FWD_MARK = re.compile(
+    r"-{2,}\s*(?:forwarded message|original message)\s*-{2,}|^_{10,}\s*$|^begin forwarded message:",
+    re.I | re.M,
+)
+_FWD_FIELD = re.compile(r"^[>\s*]*(from|subject)\s*:\s*(.+?)\s*$", re.I | re.M)
+
+
+def forwarded(subject: str, text: str) -> Forwarded | None:
+    """The original sender and subject of a forwarded email (Gmail, Outlook, Apple Mail), so a
+    forward reads like the email itself. None when the email isn't a forward."""
+    mark = _FWD_MARK.search(text[:20000])
+    if not mark and not _FWD_SUBJECT.match(subject):
+        return None
+    head = text[mark.end() if mark else 0 :][:1500]
+    fields: dict[str, str] = {}
+    for m in _FWD_FIELD.finditer(head):
+        fields.setdefault(m.group(1).lower(), m.group(2).replace("*", "").strip())
+    name, addr = parseaddr(fields.get("from", ""))
+    if "@" not in addr:
+        # Outlook writes "From: Workable [mailto:noreply@...]" or "Name <a@b>" with markup.
+        if m := re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", fields.get("from", "")):
+            addr = m.group(0)
+            name = fields["from"].split("<")[0].split("[")[0].strip(' "')
+    if "@" not in addr:
+        return None
+    original = fields.get("subject") or _FWD_SUBJECT.sub("", subject)
+    return Forwarded(sender=addr.lower(), sender_name=name.strip(' "'), subject=original)
+
+
 def parse_alert(raw: bytes | str) -> ParsedAlert:
     if isinstance(raw, str):
         raw = raw.encode()
@@ -399,6 +438,9 @@ def parse_alert(raw: bytes | str) -> ParsedAlert:
     subject = str(msg.get("Subject") or "")
     sender = parseaddr(str(msg.get("From") or ""))[1].lower()
     html_body, plain_body = _bodies(msg)
+    fwd = forwarded(subject, plain_body or html_to_text(html_body))
+    if fwd is not None:
+        sender, subject = fwd.sender, fwd.subject
 
     jobs, marked = _from_html(html_body) if html_body else ([], "")
     if plain_body:
@@ -466,6 +508,35 @@ def looks_like_alert(alert: ParsedAlert) -> bool:
     if from_job_site(alert.sender) is None or is_promo(alert):
         return False
     return bool(re.search(r"\bjobs?\b|hiring|opening|role", alert.subject, re.I))
+
+
+def from_hiring_system(alert: ParsedAlert) -> bool:
+    """Every job link in the email is to one company's applicant system (Workable, Greenhouse,
+    ...), as in "Thanks for applying" mail. Job sites' alerts link to the job site."""
+    return bool(alert.jobs) and all(j.site in ATS_LABELS for j in alert.jobs)
+
+
+_COMPANY_IN_SUBJECT = re.compile(
+    r"(?:appl(?:ying|ication|ied)|interest) (?:to|at|with|for .{1,80}? at)\s+(.+?)[\s.!]*$", re.I
+)
+
+
+def for_hiring_email(alert: ParsedAlert, subject: str) -> list[AlertJob]:
+    """The jobs a hiring-system email links, named as the email names them. Its card text isn't a
+    job card ("Your application for the ... job was submitted"), so the company comes from the
+    subject ("Thanks for applying to Weekday AI") or the board's name in the link."""
+    m = _COMPANY_IN_SUBJECT.search(subject)
+    out = []
+    for job in alert.jobs:
+        if not job.title:
+            continue
+        token = job.external_id.split(":", 1)[0]
+        company = m.group(1).strip() if m else token.replace("-", " ").replace("_", " ").title()
+        out.append(
+            AlertJob(site=job.site, external_id=job.external_id, url=job.url, title=job.title,
+                     company=clip(company, 200))
+        )  # fmt: skip
+    return out
 
 
 # A job site confirming an application the user made there ("You applied for 1 job on 16 Dec"
