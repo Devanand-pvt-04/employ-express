@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { DragEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { ago, api, EMAIL_KINDS, send, STATE_LABELS } from '../api'
+import { Link, NavLink, useLocation, useSearchParams } from 'react-router-dom'
+import { ago, api, EMAIL_KINDS, send, STATE_LABELS, when } from '../api'
 import type {
   AppContact,
   AppEvent,
@@ -12,7 +12,9 @@ import type {
   SavedJob,
   TrackerBoard,
 } from '../api'
+import { useToast } from '../toast'
 import ApplyButton from '../tracker/ApplyButton'
+import ReviewQueue from '../tracker/ReviewQueue'
 
 const COLUMNS: { key: string; title: string; states: AppState[] }[] = [
   { key: 'saved', title: 'Saved', states: ['saved'] },
@@ -33,15 +35,6 @@ function day(iso: string | null): string {
   })
 }
 
-function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-}
 
 /** An ISO time as the value of a datetime-local input, in the browser's timezone. */
 function toLocalInput(iso: string): string {
@@ -59,10 +52,12 @@ function Card({
   app,
   onOpen,
   onMove,
+  onChanged,
 }: {
   app: Application
   onOpen: () => void
   onMove: (state: AppState) => void
+  onChanged: () => void
 }) {
   const iv = nextInterview(app)
   return (
@@ -85,13 +80,16 @@ function Card({
         {iv && <span className="pill pill-ok">Interview {when(iv.at)}</span>}
         {app.follow_up_due && <span className="pill pill-warn">Follow up</span>}
         {app.review > 0 && (
-          <Link to="/review" className="pill pill-bad">
+          <Link to="/tracker/review" className="pill pill-bad">
             {app.review} to review
           </Link>
         )}
         {app.job_closed && <span className="pill">Posting closed</span>}
         {app.document && <span className="pill" title={app.document.title}>Resume v{app.document.id}</span>}
       </div>
+      {app.state === 'applying' && (
+        <ApplyButton jobId={app.job_id} url={app.url} state="applying" applicationId={app.id} onChange={onChanged} />
+      )}
       <select
         aria-label={`Status of ${app.title} at ${app.company}`}
         className="state-select"
@@ -162,7 +160,7 @@ function EventLine({ e, onUndo }: { e: AppEvent; onUndo: (e: AppEvent) => void }
       <div className="muted small">{e.email_from}</div>
       {e.email_snippet && <details className="small"><summary>Show email</summary><p className="pre">{e.email_snippet}</p></details>}
       {e.needs_review && e.resolution === '' && (
-        <Link to="/review" className="small">
+        <Link to="/tracker/review" className="small">
           Waiting for review
         </Link>
       )}
@@ -415,6 +413,8 @@ export default function TrackerPage() {
   const [error, setError] = useState('')
   const [over, setOver] = useState<string | null>(null)
   const [params, setParams] = useSearchParams()
+  const reviewing = useLocation().pathname.endsWith('/review')
+  const toast = useToast()
   const open = params.get('app') ? Number(params.get('app')) : null
   const close = useCallback(() => setParams({}), [setParams])
 
@@ -427,19 +427,23 @@ export default function TrackerPage() {
   )
 
   useEffect(() => {
-    api<TrackerBoard>('/api/tracker/board')
-      .then(setBoard)
-      .catch((err) => setError((err as Error).message))
-  }, [])
+    load()
+  }, [load])
 
   async function move(app: Application, state: AppState) {
-    if (state === app.state) return
-    setError('')
+    if (state === app.state || !board) return
+    // Move the card at once; the server's answer (applied date, follow-up) replaces it.
+    const before = board
+    setBoard({ ...board, applications: board.applications.map((a) => (a.id === app.id ? { ...a, state } : a)) })
     try {
       await send('PATCH', `/api/tracker/applications/${app.id}`, { state })
-      await load()
+      toast(`${app.title} moved to ${STATE_LABELS[state]}.`, {
+        action: { label: 'Undo', run: () => send('PATCH', `/api/tracker/applications/${app.id}`, { state: app.state }).then(load) },
+      })
+      load()
     } catch (err) {
-      setError((err as Error).message)
+      setBoard(before)
+      toast((err as Error).message, { kind: 'error' })
     }
   }
 
@@ -464,71 +468,87 @@ export default function TrackerPage() {
   const active = apps.filter((a) => !['rejected', 'withdrawn', 'ghosted'].includes(a.state)).length
 
   return (
-    <div className="page page-wide">
+    <div className={`page ${reviewing ? '' : 'page-wide'}`}>
       <div className="page-head">
         <div>
           <h1>Tracker</h1>
           <p className="muted">
-            Every application, from saved to offer. Replies in your job inbox move them along: clear ones on their own,
-            the rest wait in the <Link to="/review">review queue</Link>. Drag a card or pick its status.
+            Every application, from saved to offer. Replies in your job inbox move them along; drag a card or pick its
+            status to move it yourself.
           </p>
         </div>
         {board && (
           <p className="muted small">
             {active} active · {apps.length} tracked
-            {board.review > 0 && (
-              <>
-                {' · '}
-                <Link to="/review">{board.review} emails to review</Link>
-              </>
-            )}
           </p>
         )}
       </div>
-      {error && <p className="result error">{error}</p>}
-      {!board && !error && <p className="muted">Loading…</p>}
-      {board && (
-        <div className="board">
-          {COLUMNS.map((col) => {
-            const cards = apps.filter((a) => col.states.includes(a.state))
-            const saved = col.key === 'saved' ? board.saved_jobs : []
-            return (
-              <section
-                key={col.key}
-                className={`column ${col.states.length === 1 && over === col.states[0] ? 'drop' : ''}`}
-                {...(col.states.length === 1 ? zone(col.states[0]) : {})}
-              >
-                <h2>
-                  {col.title} <span className="muted">{cards.length + saved.length}</span>
-                </h2>
-                {col.key === 'closed' && (
-                  <div className="drop-zones">
-                    {col.states.map((s) => (
-                      <div key={s} className={`drop-zone ${over === s ? 'drop' : ''}`} {...zone(s)}>
-                        {STATE_LABELS[s]}
+      <nav className="tabs page-tabs" aria-label="Tracker">
+        <NavLink to="/tracker" end className={({ isActive }) => (isActive ? 'tab active' : 'tab')}>
+          Board
+        </NavLink>
+        <NavLink to="/tracker/review" className={({ isActive }) => (isActive ? 'tab active' : 'tab')}>
+          Emails to review
+          {!!board?.review && <span className="badge badge-bad">{board.review}</span>}
+        </NavLink>
+      </nav>
+      {reviewing ? (
+        <ReviewQueue onChanged={load} />
+      ) : (
+        <>
+          {error && <p className="result error">{error}</p>}
+          {!board && !error && <p className="muted">Loading…</p>}
+          {board && (
+            <div className="board">
+              {COLUMNS.map((col) => {
+                const cards = apps.filter((a) => col.states.includes(a.state))
+                const saved = col.key === 'saved' ? board.saved_jobs : []
+                const empty = cards.length + saved.length === 0
+                return (
+                  <section
+                    key={col.key}
+                    className={`column ${empty && col.key !== 'saved' ? 'empty' : ''} ${col.states.length === 1 && over === col.states[0] ? 'drop' : ''}`}
+                    {...(col.states.length === 1 ? zone(col.states[0]) : {})}
+                  >
+                    <h2>
+                      {col.title} <span className="muted">{cards.length + saved.length}</span>
+                    </h2>
+                    {col.key === 'closed' && (
+                      <div className="drop-zones">
+                        {col.states.map((s) => (
+                          <div key={s} className={`drop-zone ${over === s ? 'drop' : ''}`} {...zone(s)}>
+                            {STATE_LABELS[s]}
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                )}
-                <ul className="cards">
-                  {cards.map((a) => (
-                    <Card key={a.id} app={a} onOpen={() => setParams({ app: String(a.id) })} onMove={(s) => move(a, s)} />
-                  ))}
-                  {saved.map((j) => (
-                    <SavedCard key={`job-${j.job_id}`} job={j} onTracked={() => load()} />
-                  ))}
-                </ul>
-                {col.key === 'saved' && cards.length + saved.length === 0 && (
-                  <p className="muted small">
-                    Save jobs in your <Link to="/jobs">inbox</Link> to see them here.
-                  </p>
-                )}
-              </section>
-            )
-          })}
-        </div>
+                    )}
+                    <ul className="cards">
+                      {cards.map((a) => (
+                        <Card
+                          key={a.id}
+                          app={a}
+                          onOpen={() => setParams({ app: String(a.id) })}
+                          onMove={(s) => move(a, s)}
+                          onChanged={load}
+                        />
+                      ))}
+                      {saved.map((j) => (
+                        <SavedCard key={`job-${j.job_id}`} job={j} onTracked={() => load()} />
+                      ))}
+                    </ul>
+                    {col.key === 'saved' && empty && (
+                      <p className="muted small">
+                        Save jobs from <Link to="/jobs">Jobs</Link> to see them here.
+                      </p>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          )}
+          {open && <Panel id={open} onClose={close} onChanged={load} />}
+        </>
       )}
-      {open && <Panel id={open} onClose={close} onChanged={load} />}
     </div>
   )
 }

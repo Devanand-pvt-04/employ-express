@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ago, api, send } from '../api'
-import type { DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD, Reason } from '../api'
+import type { DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
+import { Reasons, ScoreBadge } from '../jobs/parts'
+import { useToast } from '../toast'
 import ApplyButton from '../tracker/ApplyButton'
 
 type View = 'inbox' | 'saved' | 'dismissed' | 'all'
@@ -37,38 +39,6 @@ const MIN_SCORES = [
   [60, '60+'],
   [80, '80+'],
 ] as const
-
-function ScoreBadge({ job }: { job: JobItem }) {
-  if (job.score === null) return <span className="score score-none" title="Not scored yet">–</span>
-  if (job.filtered)
-    return (
-      <span className="score score-out" title={`Ruled out by your preferences (it would score ${job.score})`}>
-        Out
-      </span>
-    )
-  const level = job.score >= 70 ? 'high' : job.score >= 45 ? 'mid' : 'low'
-  const how = job.score_source === 'ai' ? 'from the AI’s reading of the description' : 'from keywords in the text'
-  return (
-    <span className={`score score-${level}`} title={`Fit score ${job.score} of 100, ${how}`}>
-      {job.score}
-    </span>
-  )
-}
-
-function Reasons({ reasons, limit }: { reasons: Reason[]; limit?: number }) {
-  const shown = limit ? reasons.slice(0, limit) : reasons
-  if (!shown.length) return null
-  return (
-    <ul className="reasons">
-      {shown.map((r, i) => (
-        <li key={i} className={r.filter ? 'reason-out' : r.good ? 'reason-good' : 'reason-bad'}>
-          {r.filter ? 'Ruled out: ' : ''}
-          {r.text}
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 function money(n: number, currency: string): string {
   if (currency === 'INR' && n >= 100000) return `${(n / 100000).toLocaleString(undefined, { maximumFractionDigits: 1 })} L`
@@ -187,23 +157,40 @@ function AddJob({ aiAvailable, onAdded }: { aiAvailable: boolean; onAdded: (job:
 
 function JobRow({
   job,
+  startOpen,
   onStatus,
   onTracked,
 }: {
   job: JobItem
+  startOpen: boolean
   onStatus: (job: JobItem, status: MatchStatus) => void
   onTracked: () => void
 }) {
   const [detail, setDetail] = useState<JobDetail | null>(null)
   const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
 
-  async function toggle() {
-    if (!open && !detail) setDetail(await api<JobDetail>(`/api/discovery/jobs/${job.id}`))
+  const toggle = useCallback(async () => {
+    setError('')
+    if (!open && !detail) {
+      try {
+        setDetail(await api<JobDetail>(`/api/discovery/jobs/${job.id}`))
+      } catch (err) {
+        setError((err as Error).message)
+        return
+      }
+    }
     setOpen(!open)
-  }
+  }, [open, detail, job.id])
+
+  useEffect(() => {
+    if (startOpen) toggle()
+    // Only when the row first appears with ?open=<id>.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startOpen])
 
   return (
-    <li className={`job ${job.status === 'new' ? 'unread' : ''} ${job.filtered ? 'ruled-out' : ''}`}>
+    <li className={`job ${job.status === 'new' && !detail ? 'unread' : ''} ${job.filtered ? 'ruled-out' : ''}`}>
       <ScoreBadge job={job} />
       <div className="job-main">
         <button className="job-title" onClick={toggle} aria-expanded={open}>
@@ -221,7 +208,7 @@ function JobRow({
           {job.sources.map((s, i) =>
             s.url ? (
               <a key={i} className="pill" href={s.url} target="_blank" rel="noreferrer">
-                {s.label}
+                {s.label} ↗
               </a>
             ) : (
               <span key={i} className="pill">
@@ -248,6 +235,7 @@ function JobRow({
           )}
         </div>
         <Reasons reasons={open ? job.reasons : job.reasons.filter((r) => r.kind !== 'place')} limit={open ? undefined : 3} />
+        {error && <p className="error small">{error}</p>}
         {open && detail && (
           <>
             {detail.parsed && <Parsed p={detail.parsed} />}
@@ -255,7 +243,7 @@ function JobRow({
           </>
         )}
       </div>
-      <div className="fact-actions">
+      <div className="row-actions">
         <ApplyButton
           jobId={job.id}
           url={job.url}
@@ -264,19 +252,14 @@ function JobRow({
           onChange={onTracked}
         />
         <Link to={`/jobs/${job.id}/tailor`} className="button-link" title="A resume for this job, built from your fact bank">
-          Tailor resume
+          Tailor
         </Link>
-        {job.url && !job.application_state && (
-          <a className="button-link" href={job.url} target="_blank" rel="noreferrer">
-            Open posting
-          </a>
-        )}
         {job.status === 'saved' ? (
-          <button className="link" onClick={() => onStatus(job, 'shown')}>
+          <button className="link" onClick={() => onStatus(job, 'shown')} title="Remove from your saved jobs">
             Unsave
           </button>
         ) : (
-          <button className="link" onClick={() => onStatus(job, 'saved')}>
+          <button className="link" onClick={() => onStatus(job, 'saved')} title="Keep it in your tracker's Saved column">
             Save
           </button>
         )}
@@ -285,7 +268,7 @@ function JobRow({
             Restore
           </button>
         ) : (
-          <button className="link danger" onClick={() => onStatus(job, 'dismissed')}>
+          <button className="link danger" onClick={() => onStatus(job, 'dismissed')} title="Hide it from your inbox">
             Dismiss
           </button>
         )}
@@ -299,7 +282,7 @@ function FoundForYou({ status }: { status: DiscoveryStatus }) {
   if (!on.length && !status.explore?.enabled) {
     return (
       <p className="muted small">
-        The app isn't looking for jobs on its own. Turn it on under <Link to="/preferences">Preferences</Link>.
+        The app isn't looking for jobs on its own. Turn it on in <Link to="/settings/search">Settings</Link>.
       </p>
     )
   }
@@ -307,9 +290,10 @@ function FoundForYou({ status }: { status: DiscoveryStatus }) {
   return (
     <details className="small found-for-you">
       <summary className="muted">
-        Found on its own: {ex?.jobs ?? 0} jobs in your inbox from{' '}
+        Where jobs come from: your <Link to="/settings/companies">watched companies</Link>, your alert emails, and
+        what the app finds on its own ({ex?.jobs ?? 0} so far from{' '}
         {on.map((s) => s.label.replace(' (Y Combinator)', '')).join(', ')}
-        {ex?.enabled && ` and ${ex.companies} company boards it explores`}.
+        {ex?.enabled && ` and ${ex.companies} company boards it explores`}).
       </summary>
       <ul>
         {status.sources.map((s) => (
@@ -320,7 +304,7 @@ function FoundForYou({ status }: { status: DiscoveryStatus }) {
               'off'
             ) : s.needs_key && !s.has_key ? (
               <>
-                needs a free key on <Link to="/setup">Setup</Link>
+                needs a free key in <Link to="/settings/connections">Settings</Link>
               </>
             ) : s.last_run_at ? (
               <span className={s.last_ok === false ? 'error' : ''}>
@@ -344,25 +328,69 @@ function FoundForYou({ status }: { status: DiscoveryStatus }) {
   )
 }
 
+/** Which jobs a view shows, so a status change can take the row out without a reload. */
+function inView(view: View, status: MatchStatus): boolean {
+  if (view === 'inbox') return status !== 'dismissed'
+  if (view === 'saved') return status === 'saved'
+  if (view === 'dismissed') return status === 'dismissed'
+  return true
+}
+
+const DEFAULTS = { view: 'inbox', q: '', site: '', roles: '0', closed: '0', sort: 'score', min: '0', out: '0' }
+type FilterKey = keyof typeof DEFAULTS
+
 export default function JobsPage() {
-  const [view, setView] = useState<View>('inbox')
-  const [q, setQ] = useState('')
-  const [site, setSite] = useState('')
-  const [rolesOnly, setRolesOnly] = useState(false)
-  const [sort, setSort] = useState<'score' | 'newest'>('score')
-  const [minScore, setMinScore] = useState(0)
-  const [showOut, setShowOut] = useState(false)
-  const [closed, setClosed] = useState(false)
+  // Filters live in the address, so going to a job's tailored resume and back keeps them,
+  // and a filtered list can be bookmarked.
+  const [params, setParams] = useSearchParams()
+  const get = (k: FilterKey) => params.get(k) ?? DEFAULTS[k]
+  const view = (VIEWS.some((v) => v.value === get('view')) ? get('view') : 'inbox') as View
+  const site = get('site')
+  const rolesOnly = get('roles') === '1'
+  const closed = get('closed') === '1'
+  const sort = get('sort') === 'newest' ? 'newest' : 'score'
+  const minScore = Number(get('min')) || 0
+  const showOut = get('out') === '1'
+  const openId = Number(params.get('open')) || null
+  const [q, setQ] = useState(get('q'))
+
+  const setFilter = useCallback(
+    (k: FilterKey, v: string | boolean | number) => {
+      const value = typeof v === 'boolean' ? (v ? '1' : '0') : String(v)
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('open')
+          if (value === DEFAULTS[k]) next.delete(k)
+          else next.set(k, value)
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setParams],
+  )
+
+  // Typing searches after a short pause, without a history entry per key.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (q !== get('q')) setFilter('q', q)
+    }, 300)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q])
+
   const [page, setPage] = useState<JobPage | null>(null)
   const [status, setStatus] = useState<DiscoveryStatus | null>(null)
-  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [running, setRunning] = useState(false)
+  const [error, setError] = useState('')
+  const toast = useToast()
 
-  const params = useCallback(
+  const query = useCallback(
     (offset: number) =>
       new URLSearchParams({
         view,
-        q,
+        q: get('q'),
         site,
         roles_only: String(rolesOnly),
         include_closed: String(closed),
@@ -372,16 +400,21 @@ export default function JobsPage() {
         limit: String(PAGE),
         offset: String(offset),
       }).toString(),
-    [view, q, site, rolesOnly, closed, sort, minScore, showOut],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [params],
   )
 
   const load = useCallback(async () => {
-    setPage(await api<JobPage>(`/api/discovery/jobs?${params(0)}`))
-  }, [params])
+    setError('')
+    try {
+      setPage(await api<JobPage>(`/api/discovery/jobs?${query(0)}`))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [query])
 
   useEffect(() => {
-    const t = setTimeout(() => load().catch((e) => setNotice({ kind: 'error', text: e.message })), 200)
-    return () => clearTimeout(t)
+    load()
   }, [load])
 
   useEffect(() => {
@@ -390,31 +423,51 @@ export default function JobsPage() {
 
   async function more() {
     if (!page) return
-    const next = await api<JobPage>(`/api/discovery/jobs?${params(page.items.length)}`)
+    const next = await api<JobPage>(`/api/discovery/jobs?${query(page.items.length)}`)
     setPage({ items: [...page.items, ...next.items], total: next.total })
   }
 
-  async function setJobStatus(job: JobItem, s: MatchStatus) {
-    await send('PATCH', `/api/discovery/jobs/${job.id}`, { status: s })
-    await load()
+  /** Change a job's status in place, at once; on failure put it back. */
+  async function setJobStatus(job: JobItem, s: MatchStatus, undoable = true) {
+    const before = page
+    const stays = inView(view, s)
+    setPage((p) =>
+      p && {
+        items: stays ? p.items.map((j) => (j.id === job.id ? { ...j, status: s } : j)) : p.items.filter((j) => j.id !== job.id),
+        total: stays ? p.total : p.total - 1,
+      },
+    )
+    try {
+      await send('PATCH', `/api/discovery/jobs/${job.id}`, { status: s })
+    } catch (err) {
+      setPage(before)
+      toast((err as Error).message, { kind: 'error' })
+      return
+    }
+    if (!undoable) return
+    const undo = { label: 'Undo', run: () => setJobStatus({ ...job, status: s }, job.status, false).then(load) }
+    if (s === 'dismissed') toast(`Dismissed ${job.title}.`, { action: undo })
+    else if (s === 'saved') toast(`Saved ${job.title}. It's in your tracker's Saved column.`, { action: undo })
+    else if (job.status === 'dismissed') toast(`Restored ${job.title} to your inbox.`)
   }
 
   async function runNow() {
     setRunning(true)
-    setNotice(null)
     try {
       const r = await send<{ message: string; new_jobs: number }>('POST', '/api/discovery/run')
-      setNotice({ kind: 'ok', text: `${r.message} ${r.new_jobs} new jobs.` })
+      toast(`${r.message} ${r.new_jobs} new jobs.`)
       setStatus(await api<DiscoveryStatus>('/api/discovery/status'))
       await load()
     } catch (err) {
-      setNotice({ kind: 'error', text: (err as Error).message })
+      toast((err as Error).message, { kind: 'error' })
     } finally {
       setRunning(false)
     }
   }
 
   const inbox = status?.inbox
+  const extra = [site !== '', minScore > 0, rolesOnly, showOut, closed].filter(Boolean).length
+  const filtered = extra > 0 || get('q') !== ''
 
   return (
     <div className="page">
@@ -422,17 +475,14 @@ export default function JobsPage() {
         <div>
           <h1>Jobs</h1>
           <p className="muted">
-            New postings from your <Link to="/preferences?tab=companies">watched companies</Link>, your job alert
-            emails, and what the app finds on its own: daily job-site searches and the boards of companies it comes
-            across. Checked every hour and scored from 0 to 100 against your <Link to="/preferences">preferences</Link>{' '}
-            and skills. The best new ones go out in your daily digest.
+            Checked every hour and scored 0 to 100 against your <Link to="/settings/search">search settings</Link>.
           </p>
         </div>
         <div className="actions">
           <AddJob
             aiAvailable={!!status?.ai_available}
             onAdded={(job) => {
-              setNotice({ kind: 'ok', text: `Saved ${job.title} at ${job.company}.` })
+              toast(`Saved ${job.title} at ${job.company}.`)
               load()
             }}
           />
@@ -442,22 +492,15 @@ export default function JobsPage() {
         </div>
       </div>
 
-      {inbox && (
-        <p className="muted small">
-          {inbox.configured ? (
-            <>
-              Job inbox read {ago(inbox.last_run_at)}
-              {inbox.last_message && `: ${inbox.last_message}`}
-            </>
-          ) : (
-            <>
-              Alert emails aren't read yet: connect your job inbox on <Link to="/setup">Setup</Link>.
-            </>
-          )}
+      {inbox && !inbox.configured && (
+        <p className="callout small">
+          <span>
+            Alert emails aren't read yet. <Link to="/settings/connections">Connect your job inbox</Link> to get LinkedIn,
+            Naukri and other alerts here.
+          </span>
         </p>
       )}
-      {inbox?.last_ok === false && <p className="result error">{inbox.last_message}</p>}
-      {status && <FoundForYou status={status} />}
+      {inbox?.last_ok === false && <p className="result error">Job inbox: {inbox.last_message}</p>}
       {inbox && inbox.unparsed.length > 0 && (
         <details className="result error">
           <summary>{inbox.unparsed.length} alert emails couldn't be read</summary>
@@ -470,11 +513,7 @@ export default function JobsPage() {
           </ul>
         </details>
       )}
-      {notice && (
-        <p className={`result ${notice.kind}`} role="status">
-          {notice.text}
-        </p>
-      )}
+      {status && <FoundForYou status={status} />}
 
       <div className="card filters">
         <div className="tabs" role="tablist">
@@ -484,66 +523,100 @@ export default function JobsPage() {
               role="tab"
               aria-selected={view === v.value}
               className={view === v.value ? 'tab active' : 'tab'}
-              onClick={() => setView(v.value)}
+              onClick={() => setFilter('view', v.value)}
             >
               {v.label}
             </button>
           ))}
         </div>
-        <input placeholder="Search title, company or place" aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select aria-label="Source" value={site} onChange={(e) => setSite(e.target.value)}>
-          {SITES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as 'score' | 'newest')}>
+        <input
+          type="search"
+          placeholder="Search title, company or place"
+          aria-label="Search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <select aria-label="Sort" value={sort} onChange={(e) => setFilter('sort', e.target.value)}>
           <option value="score">Best match first</option>
           <option value="newest">Newest first</option>
         </select>
-        <select aria-label="Minimum score" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))}>
-          {MIN_SCORES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <label className="check">
-          <input type="checkbox" checked={rolesOnly} onChange={(e) => setRolesOnly(e.target.checked)} />
-          Only my target roles
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={showOut} onChange={(e) => setShowOut(e.target.checked)} />
-          Show ruled out
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={closed} onChange={(e) => setClosed(e.target.checked)} />
-          Show closed
-        </label>
+        <details className="more-filters" open={extra > 0 || undefined}>
+          <summary>More filters{extra > 0 && ` (${extra})`}</summary>
+          <div className="more-filters-body">
+            <select aria-label="Source" value={site} onChange={(e) => setFilter('site', e.target.value)}>
+              {SITES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select aria-label="Minimum score" value={minScore} onChange={(e) => setFilter('min', Number(e.target.value))}>
+              {MIN_SCORES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <label className="check">
+              <input type="checkbox" checked={rolesOnly} onChange={(e) => setFilter('roles', e.target.checked)} />
+              Only my target roles
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={showOut} onChange={(e) => setFilter('out', e.target.checked)} />
+              Show ruled out
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={closed} onChange={(e) => setFilter('closed', e.target.checked)} />
+              Show closed
+            </label>
+            {filtered && (
+              <button
+                className="link"
+                onClick={() => {
+                  setQ('')
+                  setParams(view === 'inbox' ? {} : { view }, { replace: true })
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        </details>
       </div>
 
-      {!page && <p className="muted">Loading jobs…</p>}
+      {error && <p className="result error">{error}</p>}
+      {!page && !error && <p className="muted">Loading jobs…</p>}
       {page && (
         <section className="card">
           <p className="muted small">
             {page.total} {page.total === 1 ? 'job' : 'jobs'}
-            {rolesOnly && ' matching your target roles (set them in Preferences)'}
+            {rolesOnly && ' matching your target roles'}
           </p>
-          {page.items.length === 0 && (
-            <p className="muted">
-              Nothing here yet. Add companies to your <Link to="/preferences?tab=companies">watch list</Link>, set up job
-              alerts, or add a job by its link.
-            </p>
-          )}
+          {page.items.length === 0 &&
+            (filtered ? (
+              <p className="muted">No jobs match these filters.</p>
+            ) : view === 'inbox' ? (
+              <p className="muted">
+                Nothing here yet. Add companies to your <Link to="/settings/companies">watch list</Link>, set up job
+                alerts, or add a job by its link.
+              </p>
+            ) : (
+              <p className="muted">No {view} jobs.</p>
+            ))}
           <ul className="jobs">
             {page.items.map((job) => (
-              <JobRow key={job.id} job={job} onStatus={setJobStatus} onTracked={load} />
+              <JobRow
+                key={job.id}
+                job={job}
+                startOpen={job.id === openId}
+                onStatus={setJobStatus}
+                onTracked={load}
+              />
             ))}
           </ul>
           {page.items.length < page.total && (
             <button className="secondary" onClick={more}>
-              Show more
+              Show more ({page.total - page.items.length} left)
             </button>
           )}
         </section>

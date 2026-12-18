@@ -25,7 +25,7 @@ Follow **[docs/deploy-serverless.md](docs/deploy-serverless.md)**. In short:
 3. Connect the repo to Cloudflare **Pages**, not Workers (root `web`, build `npm run build`, output `dist`), and set
    `API_ORIGIN` to the Cloud Run address.
 
-Open `https://<project>.pages.dev`, create your account, and follow the **Setup** screen.
+Open `https://<project>.pages.dev`, create your account, and follow **Settings › Connections** (new accounts land there).
 
 Keep a private copy of `.env.cloud`. If you lose `EE_ENCRYPTION_KEY`, stored app passwords, bot
 tokens and API keys can't be decrypted and you'll need to enter them again.
@@ -46,14 +46,14 @@ tokens and API keys can't be decrypted and you'll need to enter them again.
 
 One instance holds up to 4 accounts, each with separate data, at the same `https://` address.
 Once everyone has an account, set `EE_ALLOW_SIGNUP=false` in `.env.cloud` and redeploy. Put a shared Groq key in
-`EE_LLM_API_KEY`, or let each person enter their own on the Setup screen.
+`EE_LLM_API_KEY`, or let each person enter their own under Settings › Connections.
 
 ## Configuration
 
 Instance settings live in `.env.cloud` for the cloud, or `.env` when running it yourself (all
 prefixed `EE_`). Everything about *your* search (roles,
 synonyms, tech stacks, experience, locations, work mode, CTC, keywords, excluded companies,
-thresholds, digest time and channels) is set per user on the **Preferences** screen and stored in
+thresholds, digest time and channels) is set per user under **Settings › Search and digest** and stored in
 the database. Nothing user-specific is hardcoded.
 
 | Variable | Default | Purpose |

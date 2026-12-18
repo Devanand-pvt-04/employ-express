@@ -110,7 +110,7 @@ the `/api` forwarder. Make sure you end up on the **Pages** flow.
    | `NODE_VERSION` | `22` |
 
 7. Select **Save and Deploy**. When it finishes, open `https://<project>.pages.dev`, create your
-   account and follow the **Setup** screen.
+   account and follow **Settings › Connections** (new accounts land there).
 
 To check it's wired up, open `https://<project>.pages.dev/api/health`. It should show
 `{"status":"ok"}` from Cloud Run. If it says `API_ORIGIN is not set`, add the variable under the

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { api, send } from './api'
+import { api, send, UNAUTHORIZED_EVENT } from './api'
 import type { User } from './api'
 
 type AuthState = {
@@ -23,6 +23,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(setUser)
       .catch(() => setUser(null))
       .finally(() => setLoading(false))
+    // Any request that finds the session gone signs the page out.
+    const expired = () => setUser(null)
+    window.addEventListener(UNAUTHORIZED_EVENT, expired)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, expired)
   }, [])
 
   const login = useCallback(async (email: string, password: string) => {

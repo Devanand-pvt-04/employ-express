@@ -4,9 +4,7 @@ import { api, send } from '../api'
 import type { Preferences, Role, User, WorkMode } from '../api'
 import { useAuth } from '../auth'
 import TagInput from '../components/TagInput'
-import Companies from '../discovery/Companies'
 import DigestPanel from '../matching/DigestPanel'
-import { useSearchParams } from 'react-router-dom'
 
 const WORK_MODES: { value: WorkMode; label: string }[] = [
   { value: 'remote', label: 'Remote' },
@@ -26,7 +24,8 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 
 const num = (v: string): number | null => (v === '' ? null : Number(v))
 
-function SearchSettings() {
+/** Everything the search filters and scores on, and the daily digest (Settings › Search). */
+export default function SearchSettings() {
   const { user, setUser } = useAuth()
   const [saved, setSaved] = useState<Preferences | null>(null)
   const [p, setP] = useState<Preferences | null>(null)
@@ -213,7 +212,7 @@ function SearchSettings() {
               checked={p.discover_search}
               onChange={(e) => set('discover_search', e.target.checked)}
             />
-            Search job sites daily (Himalayas for remote jobs; Adzuna and Jooble with a free key from Setup)
+            Search job sites daily (Himalayas for remote jobs; Adzuna and Jooble with a free key from Connections)
           </label>
           <label className="check">
             <input
@@ -424,7 +423,7 @@ function SearchSettings() {
         <DigestPanel dirty={dirty} />
       </Section>
 
-      <div className="savebar">
+      <div className={`savebar ${dirty || status ? 'show' : ''}`}>
         {status && <span className={status.kind === 'ok' ? 'ok' : 'error'}>{status.text}</span>}
         {dirty && !status && <span className="muted">Unsaved changes</span>}
         <button className="primary" onClick={save} disabled={busy || !dirty}>
@@ -432,42 +431,5 @@ function SearchSettings() {
         </button>
       </div>
     </>
-  )
-}
-
-export default function PreferencesPage() {
-  const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'companies' ? 'companies' : 'search'
-  return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Preferences</h1>
-          <p className="muted">
-            Everything the job search filters and scores on, and the companies it watches. Nothing here is fixed in
-            code: change it whenever your goals change.
-          </p>
-        </div>
-      </div>
-      <div className="tabs page-tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === 'search'}
-          className={tab === 'search' ? 'tab active' : 'tab'}
-          onClick={() => setParams({})}
-        >
-          Search settings
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === 'companies'}
-          className={tab === 'companies' ? 'tab active' : 'tab'}
-          onClick={() => setParams({ tab: 'companies' })}
-        >
-          Companies
-        </button>
-      </div>
-      {tab === 'companies' ? <Companies /> : <SearchSettings />}
-    </div>
   )
 }
