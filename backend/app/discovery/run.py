@@ -32,9 +32,20 @@ from app.discovery.store import (
     watchers,
 )
 from app.discovery.text import clip
-from app.models import Company, Credential, Job, JobSource, MailCursor, Match, User, Watch
+from app.models import (
+    Application,
+    Company,
+    Credential,
+    Job,
+    JobSource,
+    MailCursor,
+    Match,
+    User,
+    Watch,
+)
 from app.security import EncryptionKeyMissing, decrypt_secret
 from app.tracking import inbox as tracking
+from app.tracking.classify import by_rules, link
 
 log = logging.getLogger("employexpress.discovery")
 
@@ -46,6 +57,9 @@ PROBES_PER_RUN = 12
 JD_FETCHES_PER_RUN = 40
 EXPLORE_POLLS_PER_RUN = 30  # boards nobody watches, read for users who explore (DISC-9)
 RECHECK_ATS_AFTER = timedelta(days=30)
+# Bump when the email parsers learn to read emails they couldn't before: the next inbox read
+# goes back FIRST_READ_DAYS again (once) if any emails were left unread.
+PARSER_VERSION = 2  # 2: Naukri /jd/ links, promos, "you applied" and hiring-system emails, forwards
 
 
 class Budget:
@@ -256,29 +270,109 @@ def save_alert(db: Session, user: User, alert: alerts.ParsedAlert) -> int:
     for item in alert.jobs:
         if not item.complete:
             continue
-        ref = ats.parse_ats_url(item.url) if item.site in jd.ATS_SITES else None
-        company = get_company(
-            db, item.company, ref.ats if ref else None, ref.token if ref else None
-        )
-        result = upsert_job(
-            db,
-            company,
-            Seen(
-                source="alert_email",
-                site=item.site,
-                source_ref=item.external_id,
-                url=item.url,
-                title=item.title,
-                location=item.location,
-                work_mode=item.work_mode,
-                jd_text=item.snippet,
-                user_id=user.id,
-                partial=True,
-            ),  # fmt: skip
-        )
-        _, created = ensure_match(db, user.id, result.job.id, "alert_email")
+        _, created = _save_alert_job(db, user, item)
         added += created
     return added
+
+
+def _save_alert_job(db: Session, user: User, item: alerts.AlertJob, status: str = "new"):
+    """One job from an email, in the user's inbox: (job, new to the user)."""
+    ref = ats.parse_ats_url(item.url) if item.site in jd.ATS_SITES else None
+    company = get_company(db, item.company, ref.ats if ref else None, ref.token if ref else None)
+    result = upsert_job(
+        db,
+        company,
+        Seen(
+            source="alert_email",
+            site=item.site,
+            source_ref=item.external_id,
+            url=item.url,
+            title=item.title,
+            location=item.location,
+            work_mode=item.work_mode,
+            jd_text=item.snippet,
+            user_id=user.id,
+            partial=True,
+        ),  # fmt: skip
+    )
+    match, created = ensure_match(db, user.id, result.job.id, "alert_email", status=status)
+    if status == "saved" and match.status in ("new", "shown"):
+        match.status = "saved"
+    return result.job, created
+
+
+def _known_jobs(db: Session, alert: alerts.ParsedAlert) -> list[int]:
+    """Jobs the app already has for an email's job links (the same posting on the same site)."""
+    ids: list[int] = []
+    for item in alert.jobs:
+        job_id = db.scalar(
+            select(JobSource.job_id).where(
+                JobSource.site == item.site, JobSource.source_ref == item.external_id
+            )
+        )
+        if job_id is not None and job_id not in ids:
+            ids.append(job_id)
+    return ids
+
+
+def _hiring_email(
+    db: Session, user: User, raw: bytes, alert: alerts.ParsedAlert, ask, own
+) -> bool | None:
+    """An email from one company's hiring system (Workable, Greenhouse, ...) that links its job
+    posting: a confirmation or update about an application (TRK-2). The job link ties it to
+    the exact application when the app already knows the job. Returns whether it was tracked,
+    or None when it isn't about an application (a talent-community newsletter is an alert)."""
+    try:
+        mail = tracking.parse(raw)
+        kind, _ = by_rules(mail)
+        if kind == "other" or (own and mail.sender in own):
+            return None
+        job_ids = _known_jobs(db, alert)
+        app_id = None
+        if job_ids:
+            app_id = db.scalar(
+                select(Application.id).where(
+                    Application.user_id == user.id, Application.job_id.in_(job_ids)
+                )
+            )
+        if app_id is None:
+            # The job may have come from another source: link by company and role instead.
+            app_id, sure, _ = link(mail, tracking.targets(db, user.id))
+            if not sure:
+                app_id = None
+        if app_id is None and kind == "received":
+            # Applied outside the app: track it from this confirmation.
+            if not job_ids:
+                job_ids = [
+                    _save_alert_job(db, user, item, status="saved")[0].id
+                    for item in alerts.for_hiring_email(alert, mail.subject)
+                ]
+            return tracking.applied_on_site(db, user, raw, job_ids) is not None
+        return tracking.handle(db, user, raw, ask, skip_from=own, app_hint=app_id) is not None
+    except Exception:  # noqa: BLE001  one odd email never stops the inbox read
+        db.rollback()
+        log.exception("Reading a hiring email failed for user %s", user.id)
+        return False  # still not a job alert
+
+
+def applied_on_site(db: Session, user: User, raw: bytes, alert: alerts.ParsedAlert, ask) -> bool:
+    """A job site's "you applied" email: its jobs go to the application tracker (TRK-2)."""
+    try:
+        if ask and any(not j.complete for j in alert.jobs):
+            try:
+                alerts.fill_with_ai(alert, ask)
+            except llm.LLMError as exc:
+                log.info("AI couldn't read an application email: %s", exc)
+        job_ids = [
+            _save_alert_job(db, user, item, status="saved")[0].id
+            for item in alert.jobs
+            if item.complete
+        ]
+        return tracking.applied_on_site(db, user, raw, job_ids) is not None
+    except Exception:  # noqa: BLE001  one odd email never stops the inbox read
+        db.rollback()
+        log.exception("Reading an application confirmation failed for user %s", user.id)
+        return False
 
 
 def read_inbox(
@@ -293,6 +387,11 @@ def read_inbox(
     cursor = db.get(MailCursor, user.id) or MailCursor(user_id=user.id, last_uid=0, unparsed=[])
     db.add(cursor)
     cursor.last_run_at = now_utc()
+    if (cursor.parser_version or 0) < PARSER_VERSION:
+        if cursor.unparsed:
+            cursor.last_uid = 0  # re-read recent mail: reading it again changes nothing else
+        cursor.unparsed = []
+        cursor.parser_version = PARSER_VERSION
     stats = {"emails": 0, "alerts": 0, "jobs": 0, "unparsed": 0, "tracked": 0}
     try:
         conn = _imap_login(cred, settings)
@@ -327,11 +426,29 @@ def read_inbox(
             if not raw:
                 continue
             alert = alerts.parse_alert(raw)
+            hiring = (
+                _hiring_email(db, user, raw, alert, ask, own)
+                if alerts.from_hiring_system(alert)
+                else None
+            )
+            if hiring is not None:
+                # "Thanks for applying to Weekday AI" from Workable links its job, but it is
+                # about an application, not a job alert.
+                stats["tracked"] += hiring
+                db.commit()
+                continue
+            if alerts.is_apply_confirmation(alert):
+                # "You applied for 1 job": the tracker's, not new jobs for the inbox.
+                if applied_on_site(db, user, raw, alert, ask):
+                    stats["tracked"] += 1
+                db.commit()
+                continue
             if alert.site is None:
                 if apps and _track(db, user, raw, ask, apps, own):
                     stats["tracked"] += 1
                     db.commit()
                     continue
+                # Safety notices, tips and offers from job sites are skipped quietly.
                 if alerts.looks_like_alert(alert):
                     _note_unparsed(cursor, alert)
                     stats["unparsed"] += 1

@@ -6,17 +6,20 @@ from email.message import EmailMessage
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import notify
 from app.discovery import run as discovery
-from app.discovery.store import now_utc
+from app.discovery.store import Seen, get_company, now_utc, upsert_job
 from app.matching import digest
 from app.models import (
     Application,
     ApplicationEvent,
+    Company,
     Credential,
     Document,
+    Job,
+    Match,
     Preference,
     User,
 )
@@ -24,7 +27,7 @@ from app.security import encrypt_secret
 from app.tracking import inbox, states
 from app.tracking import run as tracking
 from app.tracking.classify import Email, Target, by_rules, classify, link
-from tests.test_discovery import FakeIMAP
+from tests.test_discovery import FakeIMAP, eml
 from tests.test_matching import make_job, make_user
 
 
@@ -222,6 +225,112 @@ def test_inbox_read_tracks_application_emails(db, settings, monkeypatch):
     assert stats["tracked"] == 1 and stats["unparsed"] == 0
     db.refresh(app)
     assert app.state == "interview"
+
+
+def test_applied_on_site_moves_a_saved_application(db):
+    user = make_user(db)
+    job, _ = make_job(db, user)
+    app = track(db, user, job, state="applying")
+    raw = raw_email("You applied for 1 job on 16 Dec", "Backend Engineer at Acme Labs",
+                    "Naukri <info@naukri.com>", "<ap1@naukri.com>")  # fmt: skip
+    assert inbox.applied_on_site(db, user, raw, [job.id]) == "applied"
+    db.refresh(app)
+    assert app.state == "applied" and app.applied_at.day == 16
+    assert inbox.applied_on_site(db, user, raw, [job.id]) is None  # read once only
+
+
+def test_applied_on_site_asks_when_auto_moves_are_off_or_jobs_unread(db):
+    user = make_user(db)
+    pref = db.get(Preference, user.id) or Preference(user_id=user.id)
+    pref.auto_move_status = False
+    db.add(pref)
+    job, _ = make_job(db, user)
+    app = track(db, user, job, state="saved")
+    raw = raw_email("You applied for 1 job on 16 Dec", "x", "info@naukri.com", "<ap2@x>")
+    assert inbox.applied_on_site(db, user, raw, [job.id]) == "review"
+    db.refresh(app)
+    assert app.state == "saved"
+    raw = raw_email("You applied for 2 jobs on 17 Dec", "x", "info@naukri.com", "<ap3@x>")
+    assert inbox.applied_on_site(db, user, raw, []) == "review"
+    event = db.scalar(select(ApplicationEvent).where(ApplicationEvent.email_msg_id == "<ap3@x>"))
+    assert event.needs_review and event.application_id is None
+
+
+def test_forwarded_email_reads_as_the_original():
+    raw = eml("forwarded_workable_applied")
+    m = inbox.parse(raw)
+    assert (m.sender, m.sender_name, m.subject) == (
+        "noreply@candidates.workablemail.com",
+        "Workable",
+        "Thanks for applying to Weekday AI",
+    )
+    outlook = raw_email(
+        "FW: Interview invitation",
+        "-----Original Message-----\nFrom: Priya <priya@acmelabs.com>\nSent: Monday\n"
+        "Subject: Interview invitation\n\nWe'd like to invite you to an interview.",
+        "deva.personal@example.com",
+    )
+    assert inbox.parse(outlook).sender == "priya@acmelabs.com"
+    assert inbox.parse(raw_email("Hi", "no forward here")).sender == "priya@acmelabs.com"
+
+
+def _workable_inbox(db, settings, monkeypatch):
+    monkeypatch.setattr(discovery.imaplib, "IMAP4_SSL", FakeIMAP)
+    user = make_user(db)
+    db.add(
+        Credential(
+            user_id=user.id, kind="imap",
+            settings={"host": "imap.example.com", "username": "deva.jobs@example.com"},
+            secret_encrypted=encrypt_secret("app-pass", settings),
+        )
+    )  # fmt: skip
+    db.commit()
+    FakeIMAP.messages = {1: eml("forwarded_workable_applied")}
+    return user
+
+
+def _read(db, user, settings):
+    return discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
+
+
+def test_hiring_system_confirmation_links_by_job_link(db, settings, monkeypatch):
+    """Applied through the app to a job from Weekday AI's Workable board; the forwarded
+    "Thanks for applying" links that same posting."""
+    user = _workable_inbox(db, settings, monkeypatch)
+    company = get_company(db, "Weekday", "workable", "weekday-ai")
+    job = upsert_job(db, company, Seen(source="ats", site="workable",
+                     source_ref="weekday-ai:7A1B2C3D4E", url="https://x",
+                     title="Full Stack Developer - Node.js", location="Bengaluru")).job  # fmt: skip
+    db.add(Match(user_id=user.id, job_id=job.id, via="watch", status="saved"))
+    app = track(db, user, job, state="applying")
+    jobs_before = db.scalar(select(func.count()).select_from(Job))
+    stats = _read(db, user, settings)
+    assert stats["tracked"] == 1 and stats["alerts"] == 0 and stats["unparsed"] == 0
+    db.refresh(app)
+    assert app.state == "applied"
+    assert db.scalar(select(func.count()).select_from(Job)) == jobs_before  # no junk job
+
+
+def test_hiring_system_confirmation_links_by_company(db, settings, monkeypatch):
+    user = _workable_inbox(db, settings, monkeypatch)
+    job, _ = make_job(db, user, title="Full Stack Developer - Node.js", company="Weekday AI")
+    app = track(db, user, job, state="applying")
+    assert _read(db, user, settings)["tracked"] == 1
+    db.refresh(app)
+    assert app.state == "applied"
+
+
+def test_hiring_system_confirmation_for_an_untracked_job(db, settings, monkeypatch):
+    user = _workable_inbox(db, settings, monkeypatch)
+    assert _read(db, user, settings)["tracked"] == 1
+    app = db.scalar(select(Application).where(Application.user_id == user.id))
+    job = db.get(Job, app.job_id)
+    company = db.get(Company, job.company_id)
+    assert (job.title, company.name, app.state) == (
+        "Full Stack Developer - Node.js",
+        "Weekday AI",
+        "applied",
+    )
 
 
 # --- the API: tracking, timeline, review queue -------------------------------------------------

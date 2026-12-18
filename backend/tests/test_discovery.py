@@ -12,7 +12,17 @@ from app.discovery import alerts, ats, jd
 from app.discovery import run as discovery
 from app.discovery.store import Seen, get_company, now_utc, upsert_job
 from app.discovery.text import dedupe_key, html_to_text, normalize_location
-from app.models import Company, Credential, Job, JobSource, MailCursor, Match, User, Watch
+from app.models import (
+    Application,
+    Company,
+    Credential,
+    Job,
+    JobSource,
+    MailCursor,
+    Match,
+    User,
+    Watch,
+)
 from app.routers import discovery as discovery_router
 from app.security import encrypt_secret
 
@@ -222,6 +232,51 @@ def test_naukri_alert_skips_experience_and_salary_lines():
          "Kitebox Technologies Private Limited", "Chennai"),
     ]  # fmt: skip
     assert "?" not in alert.jobs[0].url
+
+
+def test_naukri_cards_linked_as_a_whole_with_jd_links():
+    """Real Naukri alerts link to /jd/job-listings-... and wrap each card in one link, so the
+    title often comes from the link's slug."""
+    alert, jobs = _jobs("naukri_top_openings")
+    assert alert.site == "naukri"
+    assert jobs == [
+        ("naukri", "161226500111", "Full Stack Developer", "Brightloop Technologies", "Bengaluru"),
+        ("naukri", "151226004422", "Intern Software Development", "Quanta Labs", "Pune(Hybrid)"),
+        ("naukri", "141226907788", "React Developer", "PixelMint", "Chennai"),
+    ]  # fmt: skip
+    assert alert.jobs[0].url == (
+        "https://www.naukri.com/job-listings-full-stack-developer-brightloop-technologies-"
+        "bengaluru-0-to-2-years-161226500111"
+    )
+    assert alert.jobs[1].work_mode == "hybrid"
+    assert not alerts.is_apply_confirmation(alert)
+
+
+def test_naukri_slug_title():
+    url = "https://www.naukri.com/jd/job-listings-jr-r-d-engineer-gen-ai-modus-information-systems-noida-1-to-3-years-111226000001?src=x"
+    assert alerts.naukri_slug_title(url, ["Modus Information S..."]) == "Jr R D Engineer Gen AI"
+    assert alerts.naukri_slug_title(url, ["Somebody Else"]) == ""
+
+
+def test_job_site_promo_emails_are_skipped_quietly():
+    alert = alerts.parse_alert(eml("naukri_safety"))
+    assert alert.site is None
+    assert alerts.is_promo(alert) and not alerts.looks_like_alert(alert)
+    for subject in ("Your profile is popular with recruiters", "Verify your new device"):
+        raw = f"From: info@naukri.com\nSubject: {subject}\n\nhello"
+        assert not alerts.looks_like_alert(alerts.parse_alert(raw))
+
+
+def test_apply_confirmations_are_recognized():
+    alert = alerts.parse_alert(eml("naukri_applied"))
+    assert alerts.is_apply_confirmation(alert)
+    assert [(j.title, j.company) for j in alert.jobs] == [
+        ("Associate Software Engineer", "Nimbus Cloud Systems")
+    ]
+    raw = "From: jobs-noreply@linkedin.com\nSubject: Deva, your application was sent to Acme\n\nx"
+    assert alerts.is_apply_confirmation(alerts.parse_alert(raw))
+    raw = "From: someone@acme.com\nSubject: You applied for 1 job\n\nx"
+    assert not alerts.is_apply_confirmation(alerts.parse_alert(raw))
 
 
 def test_indeed_plain_text_alert():
@@ -465,6 +520,43 @@ def test_read_inbox_saves_alert_jobs_and_resumes(db, settings, monkeypatch):
     stats = discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
     assert stats == {"emails": 1, "alerts": 0, "jobs": 0, "unparsed": 1, "tracked": 0}
     assert cursor.unparsed[0]["subject"] == "New jobs similar to Backend Engineer"
+
+
+def test_read_inbox_naukri_alerts_promos_and_applies(db, settings, monkeypatch):
+    monkeypatch.setattr(discovery.imaplib, "IMAP4_SSL", FakeIMAP)
+    FakeIMAP.messages = {
+        1: eml("naukri_top_openings"),
+        2: eml("naukri_safety"),
+        3: eml("naukri_applied"),
+    }
+    user = _imap_user(db, settings)
+    stats = discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
+    assert stats == {"emails": 3, "alerts": 1, "jobs": 3, "unparsed": 0, "tracked": 1}
+    cursor = db.get(MailCursor, user.id)
+    assert cursor.unparsed == [] and cursor.parser_version == discovery.PARSER_VERSION
+    # The job applied to is tracked as Applied, not shown as a new job in the inbox.
+    app = db.scalar(select(Application))
+    job = db.get(Job, app.job_id)
+    assert (job.title, app.state) == ("Associate Software Engineer", "applied")
+    assert app.applied_at.date().isoformat() == "2026-12-16"
+    match = db.scalar(select(Match).where(Match.job_id == job.id))
+    assert match.status == "saved"
+
+
+def test_new_parsers_reread_emails_left_unread(db, settings, monkeypatch):
+    monkeypatch.setattr(discovery.imaplib, "IMAP4_SSL", FakeIMAP)
+    FakeIMAP.messages = {1: eml("naukri_top_openings"), 2: eml("naukri_safety")}
+    user = _imap_user(db, settings)
+    stale = [{"subject": "How to make your job search safer", "from": "info@naukri.com"}]
+    db.add(MailCursor(user_id=user.id, uidvalidity=7, last_uid=2, unparsed=stale))
+    db.commit()
+    stats = discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
+    assert stats["emails"] == 2 and stats["jobs"] == 3
+    cursor = db.get(MailCursor, user.id)
+    assert cursor.unparsed == [] and cursor.parser_version == discovery.PARSER_VERSION
+    # Only once.
+    stats = discovery.read_inbox(db, user, settings, discovery.Budget(60), use_ai=False)
+    assert stats["emails"] == 0
 
 
 # --- API ----------------------------------------------------------------------------------

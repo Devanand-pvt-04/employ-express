@@ -10,14 +10,14 @@ timeline, and counts as hearing back.
 import email
 import email.policy
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from email.utils import getaddresses, parsedate_to_datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import llm
-from app.discovery.alerts import _bodies
+from app.discovery.alerts import _bodies, forwarded
 from app.discovery.store import now_utc
 from app.discovery.text import clip, html_to_text
 from app.models import (
@@ -30,7 +30,7 @@ from app.models import (
     User,
 )
 from app.tracking import states
-from app.tracking.classify import Email, Target, Verdict, classify
+from app.tracking.classify import RULE_SURE, Email, Target, Verdict, classify
 
 log = logging.getLogger("employexpress.tracking")
 
@@ -51,6 +51,9 @@ def parse(raw: bytes) -> Email:
         subject=str(msg.get("Subject") or "")[:300],
         text=text,
     )
+    # A forward reads as the original email: who sent it is what links it to a company.
+    if fwd := forwarded(mail.subject, text):
+        mail.sender, mail.sender_name, mail.subject = fwd.sender, fwd.sender_name, fwd.subject[:300]
     try:
         mail.sent_at = parsedate_to_datetime(str(msg.get("Date")))
     except (TypeError, ValueError, IndexError):
@@ -94,9 +97,11 @@ def handle(
     ask=None,
     apps: list[Target] | None = None,
     skip_from: set[str] | None = None,
+    app_hint: int | None = None,
 ) -> str | None:
     """Read one email. Returns what was done: moved / review / reply, or None when the email
-    isn't about an application."""
+    isn't about an application. `app_hint` is the application the email is surely about (its
+    job link points at that application's job)."""
     apps = targets(db, user.id) if apps is None else apps
     if not apps:
         return None
@@ -105,17 +110,15 @@ def handle(
         return None
     if mail.subject.startswith(("EmployExpress", "[Test] EmployExpress")):
         return None
-    if mail.msg_id and db.scalar(
-        select(ApplicationEvent.id).where(
-            ApplicationEvent.user_id == user.id, ApplicationEvent.email_msg_id == mail.msg_id
-        )
-    ):
+    if _seen(db, user.id, mail.msg_id):
         return None
     try:
         verdict = classify(mail, apps, ask)
     except llm.LLMError as exc:
         log.info("AI couldn't read an email: %s", exc)
         verdict = classify(mail, apps, None)
+    if app_hint is not None and any(t.id == app_hint for t in apps):
+        verdict.application_id, verdict.linked_sure = app_hint, True
     if verdict.kind == "other" and verdict.application_id is None:
         return None
     if verdict.kind == "other" and not verdict.linked_sure:
@@ -124,15 +127,71 @@ def handle(
     return record(db, user, mail, verdict, pref)
 
 
-def record(db: Session, user: User, mail: Email, verdict: Verdict, pref: Preference | None) -> str:
-    at: datetime = now_utc()
-    app = db.get(Application, verdict.application_id) if verdict.application_id else None
-    if app is not None and app.user_id != user.id:
-        app = None
-    suggested = states.STATE_FOR_EMAIL.get(verdict.kind, "")
-    event = ApplicationEvent(
+def _seen(db: Session, user_id: int, msg_id: str) -> bool:
+    return (
+        bool(msg_id)
+        and db.scalar(
+            select(ApplicationEvent.id).where(
+                ApplicationEvent.user_id == user_id, ApplicationEvent.email_msg_id == msg_id
+            )
+        )
+        is not None
+    )
+
+
+def applied_on_site(db: Session, user: User, raw: bytes, job_ids: list[int]) -> str | None:
+    """A job site confirming that the user applied there ("You applied for 1 job on 16 Dec").
+
+    Each job it names is tracked as Applied from the email's date: a new application is
+    created, and a Saved or Applying one moves on (if the user lets emails move statuses).
+    When the email's jobs couldn't be read, it waits in the review queue. Returns what was
+    done: applied / review, or None for an email already read."""
+    mail = parse(raw)
+    if _seen(db, user.id, mail.msg_id):
+        return None
+    pref = db.get(Preference, user.id)
+    if not job_ids:
+        return record(db, user, mail, Verdict("received", RULE_SURE, "rules"), pref)
+    now = now_utc()
+    at = mail.sent_at or now
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    at = min(at, now)
+    result = "reply"
+    for job_id in dict.fromkeys(job_ids):
+        app = db.scalar(
+            select(Application).where(Application.user_id == user.id, Application.job_id == job_id)
+        )
+        created = app is None
+        if app is None:
+            app = Application(
+                user_id=user.id, job_id=job_id, state="saved", last_event_at=at, notes="",
+                contacts=[], interviews=[], created_at=now,
+            )  # fmt: skip
+            db.add(app)
+            db.flush()
+        event = _email_event(user, mail, "received", RULE_SURE, "rules", "applied", now)
+        event.application_id = app.id
+        db.add(event)
+        if states.advances(app.state, "applied"):
+            # A new one is a record of what the user did, not a guess: always Applied.
+            if created or (pref.auto_move_status if pref else True):
+                db.flush()
+                states.move(db, app, "applied", source="email", pref=pref, at=at)
+                event.resolution = "auto"
+                result = "applied" if result != "review" else result
+            else:
+                event.needs_review = True
+                result = "review"
+        db.flush()
+    return result
+
+
+def _email_event(
+    user: User, mail: Email, kind: str, conf: float, by: str, suggested: str, at: datetime
+) -> ApplicationEvent:
+    return ApplicationEvent(
         user_id=user.id,
-        application_id=app.id if app else None,
         kind="email",
         source="email",
         email_msg_id=mail.msg_id,
@@ -142,12 +201,22 @@ def record(db: Session, user: User, mail: Email, verdict: Verdict, pref: Prefere
         email_subject=clip(mail.subject, 300),
         email_snippet=_snippet(mail.text),
         email_at=mail.sent_at or at,
-        classification=verdict.kind,
-        confidence=round(verdict.confidence, 2),
-        classified_by=verdict.by,
+        classification=kind,
+        confidence=round(conf, 2),
+        classified_by=by,
         suggested_state=suggested,
         created_at=at,
     )
+
+
+def record(db: Session, user: User, mail: Email, verdict: Verdict, pref: Preference | None) -> str:
+    at: datetime = now_utc()
+    app = db.get(Application, verdict.application_id) if verdict.application_id else None
+    if app is not None and app.user_id != user.id:
+        app = None
+    suggested = states.STATE_FOR_EMAIL.get(verdict.kind, "")
+    event = _email_event(user, mail, verdict.kind, verdict.confidence, verdict.by, suggested, at)
+    event.application_id = app.id if app else None
     db.add(event)
     if app is None:
         event.needs_review = True  # couldn't place it
