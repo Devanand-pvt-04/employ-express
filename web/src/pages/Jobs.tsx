@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ago, api, send } from '../api'
-import type { DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
+import type { BulkResult, DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
+import { SkeletonLines } from '../components/Skeleton'
 import { Reasons, ScoreBadge } from '../jobs/parts'
 import { useToast } from '../toast'
 import ApplyButton from '../tracker/ApplyButton'
@@ -158,11 +159,22 @@ function AddJob({ aiAvailable, onAdded }: { aiAvailable: boolean; onAdded: (job:
 function JobRow({
   job,
   startOpen,
+  active,
+  selected,
+  toggleSignal,
+  onSelect,
+  onFocus,
   onStatus,
   onTracked,
 }: {
   job: JobItem
   startOpen: boolean
+  active: boolean
+  selected: boolean
+  /** Bumped by the page (the o key) to open or close this row's details. */
+  toggleSignal: number
+  onSelect: (job: JobItem, on: boolean) => void
+  onFocus: () => void
   onStatus: (job: JobItem, status: MatchStatus) => void
   onTracked: () => void
 }) {
@@ -189,8 +201,27 @@ function JobRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startOpen])
 
+  useEffect(() => {
+    if (toggleSignal) toggle()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toggleSignal])
+
+  const classes = [
+    'job',
+    job.status === 'new' && !detail ? 'unread' : '',
+    job.filtered ? 'ruled-out' : '',
+    active ? 'active' : '',
+    selected ? 'selected' : '',
+  ]
   return (
-    <li className={`job ${job.status === 'new' && !detail ? 'unread' : ''} ${job.filtered ? 'ruled-out' : ''}`}>
+    <li id={`job-${job.id}`} className={classes.filter(Boolean).join(' ')} onClick={onFocus}>
+      <input
+        type="checkbox"
+        className="select-box"
+        checked={selected}
+        onChange={(e) => onSelect(job, e.target.checked)}
+        aria-label={`Select ${job.title}`}
+      />
       <ScoreBadge job={job} />
       <div className="job-main">
         <button className="job-title" onClick={toggle} aria-expanded={open}>
@@ -451,6 +482,139 @@ export default function JobsPage() {
     else if (job.status === 'dismissed') toast(`Restored ${job.title} to your inbox.`)
   }
 
+  // --- selecting many jobs, and the keyboard ---
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [cursor, setCursor] = useState(-1)
+  const [toggles, setToggles] = useState<Record<number, number>>({})
+  const [showKeys, setShowKeys] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const navigate = useNavigate()
+  const items = page?.items ?? []
+
+  // A new list (filters changed) starts with nothing selected and no row in focus.
+  useEffect(() => {
+    setSelected(new Set())
+    setCursor(-1)
+  }, [params])
+
+  function select(job: JobItem, on: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(job.id)
+      else next.delete(job.id)
+      return next
+    })
+  }
+
+  /** Change many jobs' status in one request; dismissing and saving can be undone. */
+  async function bulk(ids: number[], s: MatchStatus, onlyNew = false, undoable = true) {
+    const touched = items.filter((j) => ids.includes(j.id) && (!onlyNew || j.status === 'new') && j.status !== s)
+    if (!touched.length) return
+    const before = page
+    const gone = new Set(touched.filter(() => !inView(view, s)).map((j) => j.id))
+    setPage(
+      (p) =>
+        p && {
+          items: p.items.filter((j) => !gone.has(j.id)).map((j) => (touched.some((t) => t.id === j.id) ? { ...j, status: s } : j)),
+          total: p.total - gone.size,
+        },
+    )
+    setSelected(new Set())
+    try {
+      await send<BulkResult>('POST', '/api/discovery/jobs/bulk', {
+        job_ids: touched.map((j) => j.id),
+        status: s,
+        only_new: onlyNew,
+      })
+    } catch (err) {
+      setPage(before)
+      toast((err as Error).message, { kind: 'error' })
+      return
+    }
+    if (!undoable) return
+    const n = touched.length
+    const label = `${n} ${n === 1 ? 'job' : 'jobs'}`
+    const undo = {
+      label: 'Undo',
+      run: async () => {
+        // Put each job back to what it was, one request per earlier status.
+        const byStatus = new Map<MatchStatus, number[]>()
+        for (const j of touched) byStatus.set(j.status, [...(byStatus.get(j.status) ?? []), j.id])
+        await Promise.all(
+          [...byStatus].map(([st, jobIds]) => send('POST', '/api/discovery/jobs/bulk', { job_ids: jobIds, status: st })),
+        )
+        await load()
+      },
+    }
+    if (s === 'dismissed') toast(`Dismissed ${label}.`, { action: undo })
+    else if (s === 'saved') toast(`Saved ${label} to your tracker.`, { action: undo })
+    else if (onlyNew) toast(`Marked ${label} as read.`)
+  }
+
+  // Keyboard triage: j/k move, o opens, s saves, d dismisses, x selects, t tailors, / searches.
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  keys.current = (e: KeyboardEvent) => {
+    const el = e.target as HTMLElement
+    if (e.metaKey || e.ctrlKey || e.altKey || el.closest('input, textarea, select, [contenteditable]')) {
+      if (e.key === 'Escape' && el === searchRef.current) searchRef.current?.blur()
+      return
+    }
+    const job = items[cursor]
+    const move = (to: number) => {
+      if (!items.length) return
+      const i = Math.max(0, Math.min(items.length - 1, to))
+      setCursor(i)
+      document.getElementById(`job-${items[i].id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+    switch (e.key) {
+      case 'j':
+        move(cursor + 1)
+        break
+      case 'k':
+        move(cursor - 1)
+        break
+      case 'o':
+      case 'Enter':
+        if (!job) return
+        setToggles((t) => ({ ...t, [job.id]: (t[job.id] ?? 0) + 1 }))
+        break
+      case 's':
+        if (!job) return
+        setJobStatus(job, job.status === 'saved' ? 'shown' : 'saved')
+        break
+      case 'd':
+        if (!job) return
+        setJobStatus(job, job.status === 'dismissed' ? 'shown' : 'dismissed')
+        // The next job slides into this place; keep the cursor in range.
+        if (!inView(view, job.status === 'dismissed' ? 'shown' : 'dismissed')) setCursor(Math.min(cursor, items.length - 2))
+        break
+      case 'x':
+        if (job) select(job, !selected.has(job.id))
+        break
+      case 't':
+        if (job) navigate(`/jobs/${job.id}/tailor`)
+        break
+      case '/':
+        searchRef.current?.focus()
+        break
+      case '?':
+        setShowKeys((v) => !v)
+        break
+      case 'Escape':
+        if (showKeys) setShowKeys(false)
+        else setSelected(new Set())
+        break
+      default:
+        return
+    }
+    e.preventDefault()
+  }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e)
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [])
+
   async function runNow() {
     setRunning(true)
     try {
@@ -530,8 +694,9 @@ export default function JobsPage() {
           ))}
         </div>
         <input
+          ref={searchRef}
           type="search"
-          placeholder="Search title, company or place"
+          placeholder="Search title, company or place  ( / )"
           aria-label="Search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -585,13 +750,78 @@ export default function JobsPage() {
       </div>
 
       {error && <p className="result error">{error}</p>}
-      {!page && !error && <p className="muted">Loading jobs…</p>}
+      {!page && !error && (
+        <section className="card">
+          <SkeletonLines rows={5} />
+        </section>
+      )}
       {page && (
         <section className="card">
-          <p className="muted small">
-            {page.total} {page.total === 1 ? 'job' : 'jobs'}
-            {rolesOnly && ' matching your target roles'}
-          </p>
+          {selected.size > 0 ? (
+            <div className="bulk-bar" role="toolbar" aria-label="Selected jobs">
+              <strong>{selected.size} selected</strong>
+              <button className="secondary" onClick={() => bulk([...selected], 'saved')}>
+                Save
+              </button>
+              {view === 'dismissed' ? (
+                <button className="secondary" onClick={() => bulk([...selected], 'shown')}>
+                  Restore
+                </button>
+              ) : (
+                <button className="secondary danger" onClick={() => bulk([...selected], 'dismissed')}>
+                  Dismiss
+                </button>
+              )}
+              <button className="secondary" onClick={() => bulk([...selected], 'shown', true)}>
+                Mark read
+              </button>
+              <button className="link" onClick={() => setSelected(new Set())}>
+                Clear
+              </button>
+            </div>
+          ) : (
+            <div className="list-head">
+              {page.items.length > 0 && (
+                <input
+                  type="checkbox"
+                  className="select-box"
+                  aria-label="Select all shown"
+                  checked={false}
+                  onChange={() => setSelected(new Set(page.items.map((j) => j.id)))}
+                />
+              )}
+              <span className="muted small">
+                {page.total} {page.total === 1 ? 'job' : 'jobs'}
+                {rolesOnly && ' matching your target roles'}
+              </span>
+              <span className="list-head-actions">
+                {page.items.some((j) => j.status === 'new') && (
+                  <button
+                    className="link small"
+                    onClick={() => bulk(page.items.map((j) => j.id), 'shown', true)}
+                    title="Mark every unread job shown here as read"
+                  >
+                    Mark all read
+                  </button>
+                )}
+                <button className="link small muted-link" onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)">
+                  Shortcuts
+                </button>
+              </span>
+            </div>
+          )}
+          {showKeys && (
+            <div className="keys-help small">
+              <span><kbd>j</kbd> <kbd>k</kbd> next, previous</span>
+              <span><kbd>o</kbd> open details</span>
+              <span><kbd>s</kbd> save</span>
+              <span><kbd>d</kbd> dismiss</span>
+              <span><kbd>x</kbd> select</span>
+              <span><kbd>t</kbd> tailor resume</span>
+              <span><kbd>/</kbd> search</span>
+              <span><kbd>Esc</kbd> clear selection</span>
+            </div>
+          )}
           {page.items.length === 0 &&
             (filtered ? (
               <p className="muted">No jobs match these filters.</p>
@@ -604,11 +834,16 @@ export default function JobsPage() {
               <p className="muted">No {view} jobs.</p>
             ))}
           <ul className="jobs">
-            {page.items.map((job) => (
+            {page.items.map((job, i) => (
               <JobRow
                 key={job.id}
                 job={job}
                 startOpen={job.id === openId}
+                active={i === cursor}
+                selected={selected.has(job.id)}
+                toggleSignal={toggles[job.id] ?? 0}
+                onSelect={select}
+                onFocus={() => setCursor(i)}
                 onStatus={setJobStatus}
                 onTracked={load}
               />

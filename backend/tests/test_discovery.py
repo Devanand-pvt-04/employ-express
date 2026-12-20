@@ -627,6 +627,39 @@ def test_jobs_filters_and_status(authed, boards):
     assert authed.get("/api/discovery/jobs", params={"q": "frontend"}).json()["total"] == 1
 
 
+def test_bulk_status(client, boards):
+    from tests.conftest import register
+
+    register(client, "a@example.com")
+    client.post("/api/discovery/companies", json={"careers_url": "boards.greenhouse.io/acmelabs"})
+    items = client.get("/api/discovery/jobs").json()["items"]
+    ids = [j["id"] for j in items]
+    assert len(ids) == 2 and all(j["status"] == "new" for j in items)
+    client.patch(f"/api/discovery/jobs/{ids[0]}", json={"status": "saved"})
+
+    # Mark read touches only unread jobs, so the saved one stays saved.
+    r = client.post(
+        "/api/discovery/jobs/bulk", json={"job_ids": ids, "status": "shown", "only_new": True}
+    )
+    assert r.status_code == 200 and r.json() == {"updated": 1}
+    statuses = {j["id"]: j["status"] for j in client.get("/api/discovery/jobs").json()["items"]}
+    assert statuses == {ids[0]: "saved", ids[1]: "shown"}
+
+    r = client.post("/api/discovery/jobs/bulk", json={"job_ids": ids, "status": "dismissed"})
+    assert r.json() == {"updated": 2}
+    assert client.get("/api/discovery/jobs").json()["total"] == 0
+
+    # Another user's jobs are out of reach.
+    client.post("/api/auth/logout")
+    register(client, "b@example.com")
+    r = client.post("/api/discovery/jobs/bulk", json={"job_ids": ids, "status": "saved"})
+    assert r.json() == {"updated": 0}
+    assert (
+        client.post("/api/discovery/jobs/bulk", json={"job_ids": [], "status": "saved"}).status_code
+        == 422
+    )
+
+
 def test_jobs_are_private_to_each_user(client, boards):
     from tests.conftest import register
 

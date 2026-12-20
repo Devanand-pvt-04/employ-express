@@ -44,6 +44,7 @@ export default function Login() {
   return (
     <div className="auth-page">
       <form className="card auth-card" onSubmit={submit}>
+        <img src="/favicon.svg" alt="" width={40} height={40} className="auth-logo" />
         <h1>EmployExpress</h1>
         <p className="muted">
           {first

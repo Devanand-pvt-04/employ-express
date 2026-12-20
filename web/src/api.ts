@@ -30,6 +30,14 @@ function checkSession(path: string, res: Response) {
   }
 }
 
+/** Fired after any change that can move the tracker's counts (applying, resolving a review,
+ * saving a job), so the nav badge refreshes then instead of on every page change. */
+export const TRACKER_CHANGED_EVENT = 'ee:tracker-changed'
+
+function changesTracker(path: string, method: string): boolean {
+  return method !== 'GET' && (path.startsWith('/api/tracker/') || path.startsWith('/api/discovery/jobs'))
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
@@ -37,6 +45,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   })
   checkSession(path, res)
+  if (res.ok && changesTracker(path, (init.method ?? 'GET').toUpperCase())) {
+    window.dispatchEvent(new Event(TRACKER_CHANGED_EVENT))
+  }
   if (res.status === 204) return undefined as T
   const body = await res.json().catch(() => ({}))
   if (!res.ok) throw new ApiError(res.status, detailToMessage(body.detail))
@@ -257,6 +268,7 @@ export type ParsedJD = {
 
 export type JobDetail = JobItem & { jd_text: string; parsed: ParsedJD | null }
 export type JobPage = { items: JobItem[]; total: number }
+export type BulkResult = { updated: number }
 
 export type DiscoveryStatus = {
   inbox: {

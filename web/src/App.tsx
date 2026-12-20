@@ -1,16 +1,50 @@
-import { useEffect, useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
-import { api } from './api'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Navigate, NavLink, Route, Routes, useSearchParams } from 'react-router-dom'
+import { api, TRACKER_CHANGED_EVENT } from './api'
 import type { TrackerSummary } from './api'
 import { useAuth } from './auth'
-import CoachPage from './pages/Coach'
-import JobsPage from './pages/Jobs'
+import { PageSkeleton } from './components/Skeleton'
 import Login from './pages/Login'
-import ProfilePage from './pages/Profile'
-import SettingsPage from './pages/Settings'
-import TailorPage from './pages/Tailor'
 import TodayPage from './pages/Today'
-import TrackerPage from './pages/Tracker'
+
+// Today is the landing page and ships in the main bundle; the rest load when first opened,
+// so a phone on mobile data shows the home screen sooner.
+const JobsPage = lazy(() => import('./pages/Jobs'))
+const TrackerPage = lazy(() => import('./pages/Tracker'))
+const TailorPage = lazy(() => import('./pages/Tailor'))
+const CoachPage = lazy(() => import('./pages/Coach'))
+const ProfilePage = lazy(() => import('./pages/Profile'))
+const SettingsPage = lazy(() => import('./pages/Settings'))
+
+const BADGE_REFRESH_MS = 5 * 60 * 1000
+
+/** The tracker badge's counts. Fetched once, then after tracker changes, when the tab comes
+ * back into view, and every few minutes, instead of on every page change: each request can
+ * wake the API from zero and costs Turso reads. */
+function useTrackerSummary(signedIn: boolean): TrackerSummary | null {
+  const [summary, setSummary] = useState<TrackerSummary | null>(null)
+  useEffect(() => {
+    if (!signedIn) return
+    let last = 0
+    const load = (force = false) => {
+      if (!force && Date.now() - last < 30_000) return
+      last = Date.now()
+      api<TrackerSummary>('/api/tracker/summary').then(setSummary).catch(() => {})
+    }
+    const changed = () => setTimeout(() => load(true), 300) // after the change settles
+    const visible = () => document.visibilityState === 'visible' && load()
+    load(true)
+    const timer = setInterval(() => document.visibilityState === 'visible' && load(true), BADGE_REFRESH_MS)
+    window.addEventListener(TRACKER_CHANGED_EVENT, changed)
+    document.addEventListener('visibilitychange', visible)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener(TRACKER_CHANGED_EVENT, changed)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [signedIn])
+  return summary
+}
 
 /** Old addresses (bookmarks, links in digests sent before the redesign) still land somewhere. */
 function LegacyPreferences() {
@@ -20,16 +54,15 @@ function LegacyPreferences() {
 
 export default function App() {
   const { user, loading, logout } = useAuth()
-  const location = useLocation()
-  const [summary, setSummary] = useState<TrackerSummary | null>(null)
+  const summary = useTrackerSummary(!!user)
   const [menuOpen, setMenuOpen] = useState(false)
 
-  useEffect(() => {
-    if (!user) return
-    api<TrackerSummary>('/api/tracker/summary').then(setSummary).catch(() => {})
-  }, [user, location.pathname])
-
-  if (loading) return <div className="center muted">Loading…</div>
+  if (loading)
+    return (
+      <div className="center">
+        <span className="spinner" aria-label="Loading" />
+      </div>
+    )
   if (!user) {
     return (
       <Routes>
@@ -45,6 +78,7 @@ export default function App() {
     <div className="shell">
       <header className="topbar">
         <NavLink to="/today" className="brand">
+          <img src="/favicon.svg" alt="" width={22} height={22} />
           EmployExpress
         </NavLink>
         <button
@@ -79,6 +113,9 @@ export default function App() {
           <NavLink to="/coach">LinkedIn</NavLink>
           <NavLink to="/settings">Settings</NavLink>
           <div className="who">
+            <span className="avatar" aria-hidden>
+              {(user.display_name || user.email).trim().charAt(0).toUpperCase()}
+            </span>
             <span className="muted">{user.display_name || user.email}</span>
             <button className="link" onClick={logout}>
               Sign out
@@ -87,6 +124,7 @@ export default function App() {
         </nav>
       </header>
       <main>
+        <Suspense fallback={<PageSkeleton />}>
         <Routes>
           <Route path="/today" element={<TodayPage />} />
           <Route path="/jobs" element={<JobsPage />} />
@@ -103,6 +141,7 @@ export default function App() {
           <Route path="/login" element={<Navigate to="/today" replace />} />
           <Route path="*" element={<Navigate to="/today" replace />} />
         </Routes>
+        </Suspense>
       </main>
     </div>
   )

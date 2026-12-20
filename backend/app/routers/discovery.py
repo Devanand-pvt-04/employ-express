@@ -5,7 +5,7 @@ import time
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import llm
@@ -42,6 +42,8 @@ from app.models import (
 )
 from app.schemas import (
     AdapterHealth,
+    BulkStatusIn,
+    BulkStatusOut,
     CompanyOut,
     DiscoveryStatus,
     ExploreHealth,
@@ -530,6 +532,21 @@ def set_job_status(
     return JobOut(
         **_job_out(job, company, match, srcs, _applications(db, user, [job.id]).get(job.id))
     )
+
+
+@router.post("/jobs/bulk", response_model=BulkStatusOut)
+def set_jobs_status(
+    body: BulkStatusIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Save, dismiss or mark read many jobs at once, in one statement (one Turso round trip)."""
+    stmt = update(Match).where(Match.user_id == user.id, Match.job_id.in_(set(body.job_ids)))
+    if body.only_new:
+        stmt = stmt.where(Match.status == "new")
+    updated = db.execute(stmt.values(status=body.status)).rowcount or 0
+    db.commit()
+    return BulkStatusOut(updated=updated)
 
 
 MANUAL_SYSTEM = (
