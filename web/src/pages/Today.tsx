@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ago, api, send, STATE_LABELS, when } from '../api'
 import type { Home, JobItem } from '../api'
 import { useAuth } from '../auth'
+import { SkeletonLines } from '../components/Skeleton'
 import { Reasons, ScoreBadge } from '../jobs/parts'
 import { useToast } from '../toast'
 import ApplyButton from '../tracker/ApplyButton'
@@ -14,30 +15,43 @@ function greeting(): string {
 
 function Stat({ n, label, to, tone }: { n: number; label: string; to: string; tone?: 'warn' | 'bad' | 'ok' }) {
   return (
-    <Link to={to} className={`stat ${n && tone ? `stat-${tone}` : ''}`}>
+    <Link to={to} className={`stat ${n && tone ? `stat-${tone}` : ''} ${n ? '' : 'zero'}`}>
       <span className="stat-n">{n}</span>
       <span className="stat-label">{label}</span>
     </Link>
   )
 }
 
-function Match({ job, onChanged }: { job: JobItem; onChanged: (job: JobItem, removed: boolean) => void }) {
+function Match({
+  job,
+  onHide,
+  onReload,
+}: {
+  job: JobItem
+  onHide: (job: JobItem) => void
+  onReload: () => void
+}) {
   const toast = useToast()
 
-  async function set(status: 'saved' | 'dismissed' | 'shown') {
-    await send('PATCH', `/api/discovery/jobs/${job.id}`, { status })
-    onChanged(job, status === 'dismissed')
-    if (status === 'dismissed')
-      toast(`Dismissed ${job.title}.`, {
-        action: {
-          label: 'Undo',
-          run: async () => {
-            await send('PATCH', `/api/discovery/jobs/${job.id}`, { status: 'shown' })
-            onChanged(job, false)
-          },
-        },
-      })
-    else if (status === 'saved') toast(`Saved ${job.title}. It's in your tracker's Saved column.`)
+  /** Take the job off the list at once; the server catches up, and a failure brings it back. */
+  async function set(status: 'saved' | 'dismissed') {
+    onHide(job)
+    try {
+      await send('PATCH', `/api/discovery/jobs/${job.id}`, { status })
+    } catch (err) {
+      toast((err as Error).message, { kind: 'error' })
+      onReload()
+      return
+    }
+    const undo = {
+      label: 'Undo',
+      run: async () => {
+        await send('PATCH', `/api/discovery/jobs/${job.id}`, { status: job.status })
+        onReload()
+      },
+    }
+    if (status === 'dismissed') toast(`Dismissed ${job.title}.`, { action: undo })
+    else toast(`Saved ${job.title}. It's in your tracker's Saved column.`, { action: undo })
   }
 
   return (
@@ -59,7 +73,7 @@ function Match({ job, onChanged }: { job: JobItem; onChanged: (job: JobItem, rem
           url={job.url}
           state={job.application_state}
           applicationId={job.application_id}
-          onChange={() => onChanged(job, true)}
+          onChange={onReload}
         />
         <Link to={`/jobs/${job.id}/tailor`} className="button-link">
           Tailor
@@ -72,6 +86,31 @@ function Match({ job, onChanged }: { job: JobItem; onChanged: (job: JobItem, rem
         </button>
       </div>
     </li>
+  )
+}
+
+function TodaySkeleton() {
+  return (
+    <div className="page" role="status" aria-label="Loading">
+      <span className="skeleton skeleton-h1" />
+      <span className="skeleton skeleton-sm" style={{ width: '35%' }} />
+      <div className="stats" style={{ marginTop: '1.25rem' }}>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="stat">
+            <span className="skeleton skeleton-n" />
+            <span className="skeleton skeleton-sm" style={{ width: '70%' }} />
+          </div>
+        ))}
+      </div>
+      <div className="today-grid">
+        <section className="card">
+          <SkeletonLines rows={3} />
+        </section>
+        <section className="card">
+          <SkeletonLines rows={2} />
+        </section>
+      </div>
+    </div>
   )
 }
 
@@ -92,8 +131,25 @@ export default function TodayPage() {
     load()
   }, [load])
 
+  const hide = useCallback(
+    (job: JobItem) =>
+      setHome(
+        (h) =>
+          h && {
+            ...h,
+            top_matches: h.top_matches.filter((j) => j.id !== job.id),
+            counts: {
+              ...h.counts,
+              good_matches: Math.max(0, h.counts.good_matches - 1),
+              unread_matches: Math.max(0, h.counts.unread_matches - (job.status === 'new' ? 1 : 0)),
+            },
+          },
+      ),
+    [],
+  )
+
   if (error) return <div className="page"><p className="result error">{error}</p></div>
-  if (!home) return <div className="page"><p className="muted">Loading…</p></div>
+  if (!home) return <TodaySkeleton />
 
   const { counts, setup, digest, inbox } = home
   const name = (user?.display_name || '').split(' ')[0]
@@ -175,7 +231,7 @@ export default function TodayPage() {
           ) : (
             <ul className="jobs">
               {home.top_matches.map((j) => (
-                <Match key={j.id} job={j} onChanged={() => load()} />
+                <Match key={j.id} job={j} onHide={hide} onReload={load} />
               ))}
             </ul>
           )}
@@ -224,6 +280,7 @@ export default function TodayPage() {
             <h2>Keeping watch</h2>
             <ul className="plain-list small">
               <li>
+                <span className={`status-dot ${!inbox.configured ? 'warn' : inbox.last_ok === false ? 'bad' : 'ok'}`} />
                 <span className="strong">Job inbox: </span>
                 {!inbox.configured ? (
                   <>
@@ -237,6 +294,9 @@ export default function TodayPage() {
                 )}
               </li>
               <li>
+                <span
+                  className={`status-dot ${!digest.enabled || digest.channels.length === 0 ? 'warn' : digest.ok === false ? 'bad' : 'ok'}`}
+                />
                 <span className="strong">Daily digest: </span>
                 {!digest.enabled ? (
                   <>
@@ -254,6 +314,7 @@ export default function TodayPage() {
                 )}
               </li>
               <li>
+                <span className={`status-dot ${home.ai_available ? 'ok' : 'warn'}`} />
                 <span className="strong">AI model: </span>
                 {home.ai_available ? (
                   'connected'

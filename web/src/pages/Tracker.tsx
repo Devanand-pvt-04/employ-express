@@ -511,7 +511,7 @@ export default function TrackerPage() {
                     {...(col.states.length === 1 ? zone(col.states[0]) : {})}
                   >
                     <h2>
-                      {col.title} <span className="muted">{cards.length + saved.length}</span>
+                      {col.title} <span className="count">{cards.length + saved.length}</span>
                     </h2>
                     {col.key === 'closed' && (
                       <div className="drop-zones">

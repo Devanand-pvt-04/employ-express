@@ -496,6 +496,16 @@ class JobStatusIn(BaseModel):
     status: MatchStatus
 
 
+class BulkStatusIn(BaseModel):
+    job_ids: list[int] = Field(min_length=1, max_length=200)
+    status: MatchStatus
+    only_new: bool = False  # "mark as read" leaves saved and dismissed jobs alone
+
+
+class BulkStatusOut(BaseModel):
+    updated: int
+
+
 class ManualJobIn(BaseModel):
     url: str = Field(default="", max_length=1000)
     title: str = Field(default="", max_length=300)
