@@ -34,6 +34,8 @@ const SITES = [
 ]
 const MODES: Record<string, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' }
 const PAGE = 50
+// Touch screens don't get the keyboard shortcut hints.
+const HAS_KEYBOARD = !window.matchMedia('(hover: none)').matches
 const MIN_SCORES = [
   [0, 'Any score'],
   [40, '40+'],
@@ -696,7 +698,7 @@ export default function JobsPage() {
         <input
           ref={searchRef}
           type="search"
-          placeholder="Search title, company or place  ( / )"
+          placeholder={HAS_KEYBOARD ? 'Search title, company or place  ( / )' : 'Search title, company or place'}
           aria-label="Search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -757,7 +759,7 @@ export default function JobsPage() {
       )}
       {page && (
         <section className="card">
-          {selected.size > 0 ? (
+          {selected.size > 0 && (
             <div className="bulk-bar" role="toolbar" aria-label="Selected jobs">
               <strong>{selected.size} selected</strong>
               <button className="secondary" onClick={() => bulk([...selected], 'saved')}>
@@ -779,37 +781,38 @@ export default function JobsPage() {
                 Clear
               </button>
             </div>
-          ) : (
-            <div className="list-head">
-              {page.items.length > 0 && (
-                <input
-                  type="checkbox"
-                  className="select-box"
-                  aria-label="Select all shown"
-                  checked={false}
-                  onChange={() => setSelected(new Set(page.items.map((j) => j.id)))}
-                />
-              )}
-              <span className="muted small">
-                {page.total} {page.total === 1 ? 'job' : 'jobs'}
-                {rolesOnly && ' matching your target roles'}
-              </span>
-              <span className="list-head-actions">
-                {page.items.some((j) => j.status === 'new') && (
-                  <button
-                    className="link small"
-                    onClick={() => bulk(page.items.map((j) => j.id), 'shown', true)}
-                    title="Mark every unread job shown here as read"
-                  >
-                    Mark all read
-                  </button>
-                )}
-                <button className="link small muted-link" onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)">
-                  Shortcuts
-                </button>
-              </span>
-            </div>
           )}
+          {/* While jobs are selected the bar above takes this row's place, except on phones,
+              where the bar sits at the bottom of the screen. */}
+          <div className={selected.size > 0 ? 'list-head selecting' : 'list-head'}>
+            {page.items.length > 0 && (
+              <input
+                type="checkbox"
+                className="select-box"
+                aria-label="Select all shown"
+                checked={selected.size === page.items.length}
+                onChange={(e) => setSelected(new Set(e.target.checked ? page.items.map((j) => j.id) : []))}
+              />
+            )}
+            <span className="muted small">
+              {page.total} {page.total === 1 ? 'job' : 'jobs'}
+              {rolesOnly && ' matching your target roles'}
+            </span>
+            <span className="list-head-actions">
+              {page.items.some((j) => j.status === 'new') && (
+                <button
+                  className="link small"
+                  onClick={() => bulk(page.items.map((j) => j.id), 'shown', true)}
+                  title="Mark every unread job shown here as read"
+                >
+                  Mark all read
+                </button>
+              )}
+              <button className="link small muted-link" onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)">
+                Shortcuts
+              </button>
+            </span>
+          </div>
           {showKeys && (
             <div className="keys-help small">
               <span><kbd>j</kbd> <kbd>k</kbd> next, previous</span>

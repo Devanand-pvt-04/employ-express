@@ -237,7 +237,7 @@ export default function TodayPage() {
           )}
         </section>
 
-        <div>
+        <div className="today-side">
           {home.interviews.length > 0 && (
             <section className="card">
               <h2>Coming up</h2>

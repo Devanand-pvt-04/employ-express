@@ -3,6 +3,7 @@ import { Navigate, NavLink, Route, Routes, useSearchParams } from 'react-router-
 import { api, TRACKER_CHANGED_EVENT } from './api'
 import type { TrackerSummary } from './api'
 import { useAuth } from './auth'
+import PhoneNav from './components/PhoneNav'
 import { PageSkeleton } from './components/Skeleton'
 import Login from './pages/Login'
 import TodayPage from './pages/Today'
@@ -55,7 +56,6 @@ function LegacyPreferences() {
 export default function App() {
   const { user, loading, logout } = useAuth()
   const summary = useTrackerSummary(!!user)
-  const [menuOpen, setMenuOpen] = useState(false)
 
   if (loading)
     return (
@@ -81,16 +81,7 @@ export default function App() {
           <img src="/favicon.svg" alt="" width={22} height={22} />
           EmployExpress
         </NavLink>
-        <button
-          className="menu-button"
-          aria-expanded={menuOpen}
-          aria-controls="main-nav"
-          onClick={() => setMenuOpen(!menuOpen)}
-        >
-          {menuOpen ? 'Close' : 'Menu'}
-          {!menuOpen && trackerAttention > 0 && <span className="dot" aria-hidden />}
-        </button>
-        <nav id="main-nav" className={menuOpen ? 'open' : ''} aria-label="Main" onClick={() => setMenuOpen(false)}>
+        <nav aria-label="Main">
           <NavLink to="/today">Today</NavLink>
           <NavLink to="/jobs">Jobs</NavLink>
           <NavLink to="/tracker">
@@ -116,7 +107,7 @@ export default function App() {
             <span className="avatar" aria-hidden>
               {(user.display_name || user.email).trim().charAt(0).toUpperCase()}
             </span>
-            <span className="muted">{user.display_name || user.email}</span>
+            <span className="muted who-name">{user.display_name || user.email}</span>
             <button className="link" onClick={logout}>
               Sign out
             </button>
@@ -143,6 +134,12 @@ export default function App() {
         </Routes>
         </Suspense>
       </main>
+      <PhoneNav
+        name={user.display_name || user.email}
+        attention={trackerAttention}
+        urgent={!!summary?.review}
+        onSignOut={logout}
+      />
     </div>
   )
 }
