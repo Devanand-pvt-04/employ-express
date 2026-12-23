@@ -193,6 +193,12 @@ function Panel({ id, onClose, onChanged }: { id: number; onClose: () => void; on
     return () => window.removeEventListener('keydown', esc)
   }, [onClose])
 
+  // Keep the board behind from scrolling along with the panel.
+  useEffect(() => {
+    document.body.classList.add('no-scroll')
+    return () => document.body.classList.remove('no-scroll')
+  }, [])
+
   useEffect(() => {
     api<ApplicationDetail>(`/api/tracker/applications/${id}`)
       .then(show)
@@ -251,7 +257,7 @@ function Panel({ id, onClose, onChanged }: { id: number; onClose: () => void; on
           <p className="muted">{msg?.text ?? 'Loading…'}</p>
         ) : (
           <>
-            <div className="conn-head">
+            <div className="conn-head drawer-head">
               <div>
                 <h2>{app.title}</h2>
                 <div className="muted">
@@ -499,6 +505,25 @@ export default function TrackerPage() {
           {error && <p className="result error">{error}</p>}
           {!board && !error && <p className="muted">Loading…</p>}
           {board && (
+            <div className="board-jump" role="group" aria-label="Jump to a status">
+              {COLUMNS.map((col) => {
+                const n =
+                  apps.filter((a) => col.states.includes(a.state)).length +
+                  (col.key === 'saved' ? board.saved_jobs.length : 0)
+                if (!n) return null
+                return (
+                  <button
+                    key={col.key}
+                    className="secondary"
+                    onClick={() => document.getElementById(`column-${col.key}`)?.scrollIntoView({ behavior: 'smooth' })}
+                  >
+                    {col.title} <span className="muted">{n}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {board && (
             <div className="board">
               {COLUMNS.map((col) => {
                 const cards = apps.filter((a) => col.states.includes(a.state))
@@ -507,6 +532,7 @@ export default function TrackerPage() {
                 return (
                   <section
                     key={col.key}
+                    id={`column-${col.key}`}
                     className={`column ${empty && col.key !== 'saved' ? 'empty' : ''} ${col.states.length === 1 && over === col.states[0] ? 'drop' : ''}`}
                     {...(col.states.length === 1 ? zone(col.states[0]) : {})}
                   >
