@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app import llm, notify
 from app.discovery import alerts
 from app.discovery.store import now_utc
-from app.matching import digest, parse
+from app.matching import digest, parse, places, titles
 from app.matching import run as matching
 from app.matching import skills as sk
 from app.matching.score import load_profile, score_job, years_from_text
@@ -520,8 +520,8 @@ def test_alert_job_with_the_right_title_and_city_reaches_the_digest(db, site, ti
     matching.score_user(db, user.id)
     assert match.score >= 60 and not match.filtered
     assert not any("none of your skills" in r["text"] for r in match.reasons)
-    # The same words as a full description do count as missing skills.
-    job.partial = False
+    # A full description that names other technologies does count as missing skills.
+    job.partial, job.jd_text = False, "You'll write Java, Spring Boot and Kafka on AWS."
     db.commit()
     matching.score_user(db, user.id)
     assert match.score < 60
@@ -575,3 +575,131 @@ def test_automatic_reading_leaves_requests_for_the_user(db, settings, monkeypatc
         assert stats["read"] == 0 and stats["errors"] == []
         monkeypatch.setattr(llm, "QUOTA_STALE_S", -1)
         assert llm.background_ok(conf)  # an old report is checked again
+
+
+# --- the scoring rules (docs/scoring.md) -----------------------------------------------------
+
+
+ROLES = [(r, titles.words(r)) for r in ("Software Engineer", "Backend Developer")]
+
+
+@pytest.mark.parametrize(
+    "title, share",
+    [
+        ("Software Developer", titles.EXACT),
+        ("SDE-1 Backend", titles.EXACT),
+        ("Back-End Engineer", titles.EXACT),
+        ("Member of Technical Staff", titles.EXACT),
+        ("Software Engineer - Support Tools", titles.EXACT),
+        ("Python Developer", titles.SKILL),
+        ("Backend Architect", titles.NEAR),
+        ("Software Engineer in Test", titles.OTHER),
+        ("Software Sales Engineer", titles.OTHER),
+        ("Python Support Engineer", 0),
+        ("Accountant", 0),
+    ],
+)
+def test_title_fit(title, share):
+    assert titles.fit(ROLES, {"python": "Python"}, title)[0] == share
+
+
+def test_senior_titles():
+    for t in ("Sr. Software Engineer", "SDE III", "SDE 3", "Staff Engineer", "SMTS"):
+        assert titles.is_senior(t), t
+    for t in ("Software Engineer II", "SDE-1", "Software Engineer"):
+        assert not titles.is_senior(t), t
+
+
+@pytest.mark.parametrize(
+    "location, open_",
+    [
+        ("Remote", True),
+        ("Remote - India", True),
+        ("Remote, Canada; Remote, India", True),
+        ("Remote (APAC)", True),
+        ("Remote - Worldwide", True),
+        ("Remote - US", False),
+        ("Remote - TX", False),
+        ("Remote - anywhere in the US", False),
+        ("EMEA Remote", False),
+        ("Remote - Tier 1", None),
+    ],
+)
+def test_remote_jobs_tied_to_another_country(location, open_):
+    assert places.remote_open_to("in", location) is open_
+
+
+def test_a_remote_job_in_another_country_is_ruled_out(db):
+    user = make_user(db)
+    us, _ = make_job(db, user, location="Remote - US", work_mode="remote")
+    here, _ = make_job(db, user, location="Remote - India", work_mode="remote")
+    r = _score(db, user, us)
+    assert r.filtered and "another country" in r.reasons[0]["text"]
+    assert not _score(db, user, here).filtered
+
+
+@pytest.mark.parametrize("location", ["India", "Hybrid", "Multiple Locations", ""])
+def test_a_location_without_a_city_is_unknown_not_wrong(db, location):
+    user = make_user(db)
+    job, _ = make_job(db, user, location=location)
+    assert not _score(db, user, job).filtered
+
+
+def _read(db, user, job, **parsed):
+    job.jd_parsed = {**PARSED, "salary": None, **parsed}
+    db.commit()
+    return _score(db, user, job)
+
+
+def test_a_perfect_job_scores_100_and_unset_preferences_do_not_count(db):
+    user = make_user(db)
+    job, _ = make_job(db, user)
+    assert _read(db, user, job, required_skills=["Python"], nice_to_have_skills=[]).score == 100
+    db.get(Preference, user.id).include_keywords = ["fintech"]
+    db.commit()
+    assert _read(db, user, job, required_skills=["Python"], nice_to_have_skills=[]).score < 100
+
+
+def test_core_checks_cap_the_score(db):
+    user = make_user(db)
+    other, _ = make_job(db, user, title="Data Analyst")
+    assert _read(db, user, other, required_skills=["Python"]).score <= 30
+    job, _ = make_job(db, user)
+    most_missing = _read(db, user, job, required_skills=["Java", "Spring", "Kafka", "Python"])
+    assert most_missing.score <= 55
+    senior, _ = make_job(db, user, title="Senior Backend Engineer", jd="Python. " * 40)
+    r = _read(db, user, senior, required_skills=["Python"], years_min=None, years_max=None)
+    assert r.score <= 55
+
+
+def test_a_snippet_never_outranks_a_read_description(db):
+    user = make_user(db)
+    snippet, _ = make_job(db, user, jd="Python, FastAPI, PostgreSQL · 0-2 Yrs", partial=True)
+    full, _ = make_job(db, user, company="Beta")
+    assert 60 <= _score(db, user, snippet).score <= 75 < _read(db, user, full).score
+
+
+def test_implied_and_alternative_skills():
+    have = {"postgresql": "PostgreSQL", "react": "React", "fastapi": "FastAPI"}
+    for s in ("SQL", "Python", "JavaScript", "Java / Python / Go", "REST APIs"):
+        assert sk.knows(s, have), s
+    assert not sk.knows("React Native", have) and not sk.knows("Java / Go", have)
+    assert not sk.covers("Python", have)  # resumes never claim an implied skill
+
+
+def test_pay_counts_only_when_both_sides_are_known(db):
+    user = make_user(db, expected_ctc=12)  # lakhs
+    job, _ = make_job(db, user)
+    pay = {"min": None, "currency": "INR", "period": "year"}
+    unknown = _read(db, user, job)
+    low = _read(db, user, job, salary={**pay, "max": 600000})
+    fine = _read(db, user, job, salary={**pay, "max": 1500000})
+    assert low.score < unknown.score <= fine.score
+    assert any("tops out below" in r["text"] for r in low.reasons)
+
+
+def test_years_wordings():
+    assert years_from_text("Experience: 3-5 years") == (3, 5)
+    assert years_from_text("We are looking for 3+ years of experience") == (3, None)
+    text = "Our founders bring 20 years of experience. You have 2-4 years of experience."
+    assert years_from_text(text) == (2, 4)

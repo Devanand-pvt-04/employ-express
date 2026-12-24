@@ -15,6 +15,7 @@ from app.routers import (
     profile,
     setup,
     tailor,
+    telegram,
     tracker,
 )
 
@@ -45,6 +46,7 @@ app.include_router(tailor.router)
 app.include_router(coach.router)
 app.include_router(tracker.router)
 app.include_router(home.router)
+app.include_router(telegram.router)
 
 
 @app.get("/api/health")

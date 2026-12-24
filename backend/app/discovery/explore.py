@@ -22,7 +22,6 @@ companies and alerts. Nothing here touches LinkedIn, Naukri or Indeed.
 """
 
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -44,15 +43,10 @@ from app.discovery.store import (
     now_utc,
     upsert_job,
 )
-from app.discovery.text import clip, fold, normalize_company, normalize_title
-from app.matching.score import (
-    _COUNTRY_CITIES,
-    _GENERIC_TITLE_WORDS,
-    Profile,
-    _place,
-    load_profile,
-    score_job,
-)
+from app.discovery.text import clip, fold, normalize_company
+from app.matching import titles
+from app.matching.places import COUNTRY_NAMES, in_country
+from app.matching.score import Profile, load_profile, score_job
 from app.models import Company, Credential, Job, Match, Preference, SourceState, User, Watch
 from app.security import EncryptionKeyMissing, decrypt_secret
 
@@ -78,19 +72,6 @@ LIST_SOURCES = ("startups", "companies")
 # Which sources need a key from the Setup page.
 NEEDS_KEY = {"adzuna", "jooble"}
 
-# Country codes to the names the startup list uses for regions.
-COUNTRY_NAMES = {
-    "in": "India", "us": "United States of America", "gb": "United Kingdom", "ca": "Canada",
-    "de": "Germany", "fr": "France", "sg": "Singapore", "au": "Australia", "nl": "Netherlands",
-    "es": "Spain", "br": "Brazil", "mx": "Mexico", "ae": "United Arab Emirates", "se": "Sweden",
-    "ch": "Switzerland", "ie": "Ireland", "id": "Indonesia", "pk": "Pakistan", "ng": "Nigeria",
-}  # fmt: skip
-# Other ways postings write a country.
-_COUNTRY_ALIASES = {
-    "us": ("united states", "usa"),
-    "gb": ("uk", "england", "scotland"),
-    "ae": ("uae",),
-}
 _REMOTE_WORDS = {"remote", "anywhere", "work from home", "wfh"}
 
 
@@ -141,16 +122,6 @@ class Seekers:
         return out
 
 
-def in_country(code: str) -> Callable[[str], bool]:
-    """A test of whether a posting's location names the country, or a city known to be in it."""
-    country = fold(COUNTRY_NAMES.get(code, ""))
-    names = {country, *_COUNTRY_ALIASES.get(code, ()), *_COUNTRY_CITIES.get(country, ())} - {""}
-    if not names:
-        return lambda _text: False
-    pattern = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b")
-    return lambda text: bool(pattern.search(_place(text)))
-
-
 def places_wanted(db: Session, seekers: Seekers) -> Callable[[str], bool]:
     """Whether a location is in any user's country, for narrowing very large boards."""
     codes = {seekers.get(db, uid).pref.search_country for uid in db.scalars(select(User.id))}
@@ -167,13 +138,8 @@ def anyone_explores(db: Session) -> bool:
 
 
 def title_fits(profile: Profile, title: str) -> bool:
-    """The title has every word of a target role, or a distinctive one ("Backend" for
-    "Backend Engineer"). Roles of only generic words ("Software Engineer") need them all."""
-    words = set(normalize_title(title).split())
-    for _, role in profile.roles:
-        if role <= words or (role - _GENERIC_TITLE_WORDS) & words:
-            return True
-    return False
+    """The title matches a target role, or comes close enough to score (titles.py)."""
+    return titles.fit(profile.roles, profile.skills, title)[0] >= titles.NEAR
 
 
 def fits(profile: Profile, title: str, location: str, work_mode: str | None, text: str,

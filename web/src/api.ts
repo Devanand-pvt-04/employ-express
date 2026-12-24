@@ -88,6 +88,8 @@ export type Preferences = {
   follow_up_after_days: number
   auto_move_status: boolean
   notify_instant: boolean
+  notify_matches: boolean
+  alert_threshold: number
   discover_search: boolean
   discover_explore: boolean
   discover_startups: boolean

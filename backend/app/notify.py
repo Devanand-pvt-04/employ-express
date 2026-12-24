@@ -118,8 +118,11 @@ def send_telegram(
     html_text: str,
     settings: Settings,
     client: httpx.Client | None = None,
+    buttons: list | None = None,
+    silent: bool = False,
 ) -> Sent:
-    """Send an HTML-formatted message through the user's bot; the Telegram app gives the push."""
+    """Send an HTML-formatted message through the user's bot; the Telegram app gives the push.
+    `buttons` are inline keyboard rows under the (last) message; `silent` skips the sound."""
     conf, secret = _cred(db, user_id, "telegram", settings)
     chat_id = conf.get("chat_id")
     if not (chat_id and secret):
@@ -127,17 +130,20 @@ def send_telegram(
     own = client is None
     client = client or httpx.Client(timeout=settings.connection_timeout * 2)
     try:
-        for part in split_message(html_text):
+        parts = split_message(html_text)
+        for n, part in enumerate(parts, 1):
+            body: dict = {
+                "chat_id": chat_id,
+                "text": part,
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            }
+            if silent:
+                body["disable_notification"] = True
+            if buttons and n == len(parts):
+                body["reply_markup"] = {"inline_keyboard": buttons}
             try:
-                resp = client.post(
-                    f"{TELEGRAM_API}/bot{secret}/sendMessage",
-                    json={
-                        "chat_id": chat_id,
-                        "text": part,
-                        "parse_mode": "HTML",
-                        "link_preview_options": {"is_disabled": True},
-                    },
-                )
+                resp = client.post(f"{TELEGRAM_API}/bot{secret}/sendMessage", json=body)
             except httpx.HTTPError as exc:
                 return Sent("telegram", False, f"Couldn't reach Telegram: {exc}"[:300])
             if resp.status_code != 200:
