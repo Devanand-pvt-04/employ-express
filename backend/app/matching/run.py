@@ -138,6 +138,8 @@ def read_jobs(
                 break
             if not parse.needs_parse(job):  # read for another user already
                 continue
+            if not llm.background_ok(conf):
+                break  # leave the rest of today's requests to the user
             used[key] = used.get(key, 0) + 1
             try:
                 try:

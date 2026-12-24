@@ -56,6 +56,7 @@ MAX_AI_CALLS_PER_USER = 20
 PROBES_PER_RUN = 12
 JD_FETCHES_PER_RUN = 40
 EXPLORE_POLLS_PER_RUN = 30  # boards nobody watches, read for users who explore (DISC-9)
+GONE_CHECKS_PER_POLL = 10  # postings missing from a partly read board, looked up one by one
 RECHECK_ATS_AFTER = timedelta(days=30)
 # Bump when the email parsers learn to read emails they couldn't before: the next inbox read
 # goes back FIRST_READ_DAYS again (once) if any emails were left unread.
@@ -80,11 +81,15 @@ def poll_company(
     db: Session, company: Company, client: httpx.Client, seekers: "explore.Seekers | None" = None
 ) -> dict:
     """Read one company's board; record new, changed and closed postings. Watchers get every
-    posting; users who explore get the ones that fit their target roles (DISC-9)."""
+    posting; users who explore get the ones that fit their target roles (DISC-9). On a board
+    nobody watches, postings that fit nobody aren't stored."""
     now = now_utc()
+    seekers = seekers or explore.Seekers()
     company.last_polled_at = now
     try:
-        raws = ats.fetch_board(company.ats or "", company.board_token or "", client)
+        raws = ats.fetch_board(
+            company.ats or "", company.board_token or "", client, explore.places_wanted(db, seekers)
+        )
     except ats.BoardError as exc:
         company.fail_count += 1
         company.poll_ok = False
@@ -97,11 +102,24 @@ def poll_company(
     stats = {"ok": True, "found": len(raws), "new": 0, "changed": 0, "closed": 0, "explored": 0}
     seen_refs: set[str] = set()
     open_jobs: list[tuple[ats.RawJob, Job]] = []
+    sources = list(
+        db.scalars(
+            select(JobSource).where(
+                JobSource.site == company.ats,
+                JobSource.source_ref.startswith(f"{company.board_token}:", autoescape=True),
+            )
+        )
+    )
+    known = {s.source_ref for s in sources}
+    explorers = [] if users else seekers.explorers(db, company.id)
     for raw in raws:
         if not raw.title:
             continue
         ref = f"{company.board_token}:{raw.external_id}"
         seen_refs.add(ref)
+        if not users and ref not in known:
+            if not explore.wanted_by_anyone(company, raw, explorers):
+                continue
         result = upsert_job(
             db,
             company,
@@ -125,21 +143,25 @@ def poll_company(
         if result.created or result.new_source:
             for user_id in users:
                 ensure_match(db, user_id, result.job.id, "watch")
-    # Postings that left the board are closed.
-    sources = db.scalars(
-        select(JobSource).where(
-            JobSource.site == company.ats,
-            JobSource.source_ref.startswith(f"{company.board_token}:", autoescape=True),
-        )
-    )
-    for src in sources:
+    # Postings that left the board are closed. When only part of the board was read, a missing
+    # posting is looked up first, longest unseen first, a few per read.
+    whole = getattr(raws, "complete", True)
+    checks = 0
+    for src in sorted(sources, key=lambda s: aware(s.seen_at)):
         if src.source_ref in seen_refs:
             continue
         job = db.get(Job, src.job_id)
-        if job and job.closed_at is None:
-            job.closed_at = now
-            stats["closed"] += 1
-    seekers = seekers or explore.Seekers()
+        if job is None or job.closed_at is not None:
+            continue
+        if not whole:
+            if checks >= GONE_CHECKS_PER_POLL:
+                break
+            checks += 1
+            src.seen_at = now
+            if not _gone(src, client):
+                continue
+        job.closed_at = now
+        stats["closed"] += 1
     stats["explored"] = explore.match_explorers(db, company, open_jobs, seekers)
     company.poll_ok = True
     company.fail_count = 0
@@ -148,6 +170,14 @@ def poll_company(
     company.next_poll_at = now + POLL_EVERY
     db.commit()
     return stats
+
+
+def _gone(src: JobSource, client: httpx.Client) -> bool:
+    token, job_id = src.source_ref.split(":", 1)
+    try:
+        return ats.fetch_one(src.site, token, job_id, client) is None
+    except ats.BoardError:
+        return False  # couldn't tell
 
 
 def ats_backoff(fail_count: int) -> timedelta:
@@ -258,6 +288,8 @@ def _ai_for(db: Session, user: User, settings: Settings) -> Callable | None:
     def ask(system: str, prompt: str) -> dict:
         if calls["n"] >= MAX_AI_CALLS_PER_USER:
             raise llm.LLMError("AI call limit for this run reached")
+        if not llm.background_ok(conf):
+            raise llm.LLMError("Keeping the rest of today's AI requests for you")
         calls["n"] += 1
         return llm.chat_json(conf, system, prompt, timeout=settings.llm_timeout)
 
@@ -551,8 +583,8 @@ def run(
     own = client is None
     client = client or make_client()
     summary: dict = {
-        "inbox": {}, "searches": {}, "startups": {}, "boards_found": 0, "polled": {},
-        "explored": {}, "jds_filled": 0, "errors": [],
+        "inbox": {}, "searches": {}, "startups": {}, "companies": {}, "boards_found": 0,
+        "polled": {}, "explored": {}, "jds_filled": 0, "errors": [],
     }  # fmt: skip
     seekers = explore.Seekers()
     try:
@@ -582,6 +614,12 @@ def run(
                 db.rollback()
                 log.exception("Startup list failed")
                 summary["errors"].append(f"startups: {exc}")
+            try:
+                summary["companies"] = explore.seed_companies(db, users, client, seekers)
+            except Exception as exc:  # noqa: BLE001
+                db.rollback()
+                log.exception("Company list failed")
+                summary["errors"].append(f"companies: {exc}")
         try:
             summary["boards_found"] = probe_companies(db, client, budget, PROBES_PER_RUN)
         except Exception as exc:  # noqa: BLE001
@@ -643,6 +681,7 @@ def tick() -> dict:
         "companies_explored": len(explored),
         "explore_jobs": sum(v.get("explored", 0) for v in both),
         "startups_added": result["startups"].get("new_companies", 0),
+        "companies_added": result["companies"].get("new_companies", 0),
         "new_jobs": sum(v.get("new", 0) for v in both),
         "closed_jobs": sum(v.get("closed", 0) for v in both),
         "boards_found": result["boards_found"],

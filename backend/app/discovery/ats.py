@@ -7,13 +7,15 @@ Each adapter reads one company's board through the ATS's public JSON API, withou
     ashby            api.ashbyhq.com/posting-api/job-board/{company}
     workable         apply.workable.com/api/v1/widget/accounts/{company}?details=true
     smartrecruiters  api.smartrecruiters.com/v1/companies/{company}/postings
+    workday          {tenant}.{shard}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs
 
 A broken adapter raises BoardError for its company only; the others carry on.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -43,6 +45,13 @@ class RawJob:
     extra: dict = field(default_factory=dict)
 
 
+class Postings(list[RawJob]):
+    """A board's postings. `complete` is False when only part of the board was read, so a
+    posting that isn't here may still be open."""
+
+    complete: bool = True
+
+
 def _dt(value) -> datetime | None:
     if value in (None, ""):
         return None
@@ -57,8 +66,12 @@ def _dt(value) -> datetime | None:
 
 
 def _get_json(client: httpx.Client, url: str, **params):
+    return _json(lambda: client.get(url, params=params or None))
+
+
+def _json(send: Callable[[], httpx.Response]):
     try:
-        resp = client.get(url, params=params or None)
+        resp = send()
     except httpx.TimeoutException as exc:
         raise BoardError("The job board didn't answer in time.") from exc
     except httpx.HTTPError as exc:
@@ -276,6 +289,141 @@ def smartrecruiters_one(token: str, job_id: str, client: httpx.Client) -> RawJob
     return job
 
 
+# --- Workday ------------------------------------------------------------------------------
+#
+# The JSON behind every Workday careers site. Workday doesn't document it, so missing fields
+# are tolerated. A board's token is "{tenant}.{shard}/{site}" ("acme.wd5/Careers"), and a
+# posting's id is its path on the site ("job/India-Bengaluru/Software-Engineer_JR123").
+
+WD_PAGE = 20  # the most Workday gives; asking for more returns an empty list
+WD_PAGES = 25  # up to 500 postings per read
+_WD_HEADERS = {"Accept": "application/json", "Accept-Language": "en-US"}
+_WD_TOKEN = re.compile(r"([A-Za-z0-9_-]+)\.(wd\d+)/([A-Za-z0-9_.-]+)")
+
+
+def _wd_parts(token: str) -> tuple[str, str]:
+    """(API base, public site) for a Workday board token."""
+    m = _WD_TOKEN.fullmatch(token)
+    if not m:
+        raise BoardNotFound("That isn't a Workday careers site.")
+    tenant, shard, site = m.groups()
+    host = f"https://{tenant}.{shard}.myworkdayjobs.com"
+    return f"{host}/wday/cxs/{tenant}/{site}", f"{host}/{site}"
+
+
+def _wd_posted(text: str) -> datetime | None:
+    """ "Posted Today", "Posted Yesterday", "Posted 5 Days Ago"; "30+ Days Ago" isn't a date."""
+    text = (text or "").lower()
+    days = 0 if "today" in text else 1 if "yesterday" in text else None
+    if days is None and (m := re.search(r"\b(\d+) days? ago", text)):
+        days = int(m.group(1))
+    return None if days is None else datetime.now(UTC) - timedelta(days=days)
+
+
+def _wd_facets(facets, wanted: Callable[[str], bool]) -> dict[str, list[str]]:
+    """The site's own country (or else location) filter values for the places wanted."""
+    found: dict[str, list[str]] = {}
+
+    def walk(items) -> None:
+        for f in items or []:
+            if not isinstance(f, dict):
+                continue
+            param = str(f.get("facetParameter") or "")
+            for v in f.get("values") or []:
+                if not isinstance(v, dict):
+                    continue
+                if v.get("facetParameter"):
+                    walk([v])
+                elif (
+                    re.search("location|country", param, re.I)
+                    and v.get("id")
+                    and wanted(str(v.get("descriptor") or ""))
+                ):
+                    found.setdefault(param, []).append(str(v["id"]))
+
+    walk(facets)
+    # One filter only: Workday requires a posting to match all of them.
+    for param in sorted(found, key=lambda p: "country" not in p.lower()):
+        return {param: found[param]}
+    return {}
+
+
+def _wd_place(text: str) -> str:
+    """Many sites write "India - Bangalore"; the app's dedupe expects the city first."""
+    parts = [p.strip() for p in str(text or "").split(" - ")]
+    return f"{parts[1]}, {parts[0]}" if len(parts) == 2 and all(parts) else " - ".join(parts)
+
+
+def _wd_item(j: dict, site_url: str) -> RawJob:
+    path = str(j.get("externalPath") or "").lstrip("/")
+    location = _wd_place(j.get("locationsText"))
+    if re.fullmatch(r"\d+ locations?", location, re.I):
+        location = ""  # the description step fills in which
+    return RawJob(
+        external_id=path,
+        title=str(j.get("title") or "").strip(),
+        url=f"{site_url}/{path}",
+        location=location,
+        work_mode=work_mode_from(location, str(j.get("remoteType") or "")),
+        posted_at=_wd_posted(str(j.get("postedOn") or "")),
+        partial=True,
+    )
+
+
+def workday_fetch(
+    token: str, client: httpx.Client, wanted: Callable[[str], bool] | None = None
+) -> Postings:
+    """A Workday site's postings. These boards run to thousands of jobs worldwide, so with
+    `wanted` only the ones in matching places are read, through the site's own filter."""
+    api, site_url = _wd_parts(token)
+
+    def page(offset: int, applied: dict) -> dict:
+        body = {"appliedFacets": applied, "limit": WD_PAGE, "offset": offset, "searchText": ""}
+        data = _json(lambda: client.post(f"{api}/jobs", json=body, headers=_WD_HEADERS))
+        if not isinstance(data, dict):
+            raise BoardError("Workday's answer wasn't a list of postings.")
+        return data
+
+    first = page(0, {})
+    applied = _wd_facets(first.get("facets"), wanted) if wanted else {}
+    if applied:
+        first = page(0, applied)
+    total = int(first.get("total") or 0)  # only the first page is sure to have it
+    out = Postings()
+    data = first
+    for n in range(1, WD_PAGES + 1):
+        items = data.get("jobPostings") or []
+        out += [_wd_item(j, site_url) for j in items if j.get("externalPath")]
+        if len(items) < WD_PAGE or n * WD_PAGE >= total or n == WD_PAGES:
+            break
+        data = page(n * WD_PAGE, applied)
+    out.complete = not applied and len(out) >= total
+    return out
+
+
+def workday_one(token: str, job_id: str, client: httpx.Client) -> RawJob | None:
+    api, site_url = _wd_parts(token)
+    data = _json(lambda: client.get(f"{api}/{job_id}", headers=_WD_HEADERS))
+    info = (data.get("jobPostingInfo") if isinstance(data, dict) else None) or {}
+    if not info.get("title"):
+        return None
+    places = [info.get("location"), *(info.get("additionalLocations") or [])]
+    location = " / ".join(_wd_place(p) for p in places if p)
+    jd = html_to_text(info.get("jobDescription") or "")
+    return RawJob(
+        external_id=job_id,
+        title=str(info["title"]).strip(),
+        url=info.get("externalUrl") or f"{site_url}/{job_id}",
+        location=location,
+        jd_text=jd,
+        work_mode=work_mode_from(location, str(info.get("remoteType") or "")),
+        posted_at=_wd_posted(str(info.get("postedOn") or "")),
+        # hiringOrganization is a legal entity ("621 Acme India Private Limited Pune Branch"),
+        # so the company's name is left to the caller.
+        partial=not jd,
+    )
+
+
 # --- registry -----------------------------------------------------------------------------
 
 FETCHERS = {
@@ -284,6 +432,7 @@ FETCHERS = {
     "ashby": ashby_fetch,
     "workable": workable_fetch,
     "smartrecruiters": smartrecruiters_fetch,
+    "workday": workday_fetch,
 }
 LABELS = {
     "greenhouse": "Greenhouse",
@@ -291,12 +440,22 @@ LABELS = {
     "ashby": "Ashby",
     "workable": "Workable",
     "smartrecruiters": "SmartRecruiters",
+    "workday": "Workday",
 }
 
 
-def fetch_board(ats: str, token: str, client: httpx.Client) -> list[RawJob]:
+def fetch_board(
+    ats: str,
+    token: str,
+    client: httpx.Client,
+    wanted: Callable[[str], bool] | None = None,
+) -> list[RawJob]:
+    """A board's postings. `wanted` says whether a place matters to anyone: the big worldwide
+    boards (Workday) are narrowed to those places; the others are always read whole."""
     if ats not in FETCHERS:
         raise BoardError(f"{ats} boards aren't supported.")
+    if ats == "workday":
+        return workday_fetch(token, client, wanted)
     return FETCHERS[ats](token, client)
 
 
@@ -309,6 +468,8 @@ def fetch_one(ats: str, token: str, job_id: str, client: httpx.Client) -> RawJob
             return lever_one(token, job_id, client)
         if ats == "smartrecruiters":
             return smartrecruiters_one(token, job_id, client)
+        if ats == "workday":
+            return workday_one(token, job_id, client)
         # Ashby and Workable have no public single-job call: read the board.
         for job in fetch_board(ats, token, client):
             if job.external_id == job_id:
@@ -326,6 +487,35 @@ class AtsRef:
     ats: str
     token: str
     job_id: str | None = None
+
+    @property
+    def label(self) -> str:
+        """A readable name from the token, for when the company's own name isn't known."""
+        name = self.token.split(".")[0] if self.ats == "workday" else self.token
+        return name.replace("-", " ").title()
+
+
+_WD_HOST = re.compile(r"([a-z0-9_-]+)\.(wd\d+)\.myworkdayjobs\.com")
+_WD_LOCALE = re.compile(r"[a-z]{2}-[A-Za-z]{2}")
+
+
+def _workday_ref(host: str, segs: list[str]) -> AtsRef | None:
+    m = _WD_HOST.fullmatch(host)
+    if not m:
+        return None
+    if segs[:2] == ["wday", "cxs"]:  # the API's own address
+        segs = segs[3:]
+    elif segs and _WD_LOCALE.fullmatch(segs[0]):
+        segs = segs[1:]
+    if not segs or segs[0] == "wday" or not re.fullmatch(_SLUG, segs[0]):
+        return None
+    path = segs[1:]
+    if path[-1:] == ["apply"] or path[-2:-1] == ["apply"]:
+        path = path[: path.index("apply")]
+    if path[:1] == ["details"] and len(path) == 2:
+        path = ["job", path[1]]
+    job = "/".join(path) if path[:1] == ["job"] and len(path) >= 2 else None
+    return AtsRef("workday", f"{m.group(1)}.{m.group(2)}/{segs[0]}", job)
 
 
 _SLUG = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
@@ -352,6 +542,8 @@ def parse_ats_url(url: str) -> AtsRef | None:
     segs = [s for s in parts.path.split("/") if s]
     query = parse_qs(parts.query)
 
+    if host.endswith(".myworkdayjobs.com"):
+        return _workday_ref(host, segs)
     if host.endswith(".workable.com") and host not in ("apply.workable.com", "www.workable.com"):
         token = host.split(".")[0]  # {company}.workable.com
         job = segs[1] if len(segs) >= 2 and segs[0] == "j" else None
@@ -385,7 +577,7 @@ def parse_ats_url(url: str) -> AtsRef | None:
 
 _EMBEDDED = re.compile(
     r"""(https?:)?//(?:[a-z0-9-]+\.)*(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|"""
-    r"""smartrecruiters\.com)/[^\s"'<>)]*""",
+    r"""smartrecruiters\.com|myworkdayjobs\.com)/[^\s"'<>)]*""",
     re.I,
 )
 

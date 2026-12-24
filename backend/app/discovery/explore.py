@@ -13,13 +13,17 @@ each, within free API limits:
    postings whose title fits a target role, and that no hard filter rules out, join the inbox.
 3. Seed (DISC-10). Y Combinator's directory of hiring startups, filtered to the user's country
    (and fully remote ones, when remote work is wanted), adds companies to explore. Their boards
-   are looked for on their website, then by name, a few companies an hour.
+   are looked for on their website, then by name, a few companies an hour. A second public
+   list, of tech companies whose boards are already known, adds the ones with open postings
+   in the user's country.
 
 Everything found goes through the same dedupe, scoring and digest as jobs from watched
 companies and alerts. Nothing here touches LinkedIn, Naukri or Indeed.
 """
 
 import logging
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -30,9 +34,25 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.discovery import feeds
 from app.discovery.ats import RawJob
-from app.discovery.store import Seen, aware, backoff, ensure_match, get_company, now_utc, upsert_job
+from app.discovery.store import (
+    Seen,
+    aware,
+    backoff,
+    ensure_match,
+    find_company,
+    get_company,
+    now_utc,
+    upsert_job,
+)
 from app.discovery.text import clip, fold, normalize_company, normalize_title
-from app.matching.score import _GENERIC_TITLE_WORDS, Profile, load_profile, score_job
+from app.matching.score import (
+    _COUNTRY_CITIES,
+    _GENERIC_TITLE_WORDS,
+    Profile,
+    _place,
+    load_profile,
+    score_job,
+)
 from app.models import Company, Credential, Job, Match, Preference, SourceState, User, Watch
 from app.security import EncryptionKeyMissing, decrypt_secret
 
@@ -51,7 +71,10 @@ LABELS = {
     "jooble": "Jooble",
     "himalayas": "Himalayas",
     "startups": "Startup list (Y Combinator)",
+    "companies": "Company list (open-jobs-data)",
 }
+# Public lists that name companies rather than jobs.
+LIST_SOURCES = ("startups", "companies")
 # Which sources need a key from the Setup page.
 NEEDS_KEY = {"adzuna", "jooble"}
 
@@ -62,6 +85,12 @@ COUNTRY_NAMES = {
     "es": "Spain", "br": "Brazil", "mx": "Mexico", "ae": "United Arab Emirates", "se": "Sweden",
     "ch": "Switzerland", "ie": "Ireland", "id": "Indonesia", "pk": "Pakistan", "ng": "Nigeria",
 }  # fmt: skip
+# Other ways postings write a country.
+_COUNTRY_ALIASES = {
+    "us": ("united states", "usa"),
+    "gb": ("uk", "england", "scotland"),
+    "ae": ("uae",),
+}
 _REMOTE_WORDS = {"remote", "anywhere", "work from home", "wfh"}
 
 
@@ -110,6 +139,23 @@ class Seekers:
             if seeker.can_explore:
                 out.append(seeker)
         return out
+
+
+def in_country(code: str) -> Callable[[str], bool]:
+    """A test of whether a posting's location names the country, or a city known to be in it."""
+    country = fold(COUNTRY_NAMES.get(code, ""))
+    names = {country, *_COUNTRY_ALIASES.get(code, ()), *_COUNTRY_CITIES.get(country, ())} - {""}
+    if not names:
+        return lambda _text: False
+    pattern = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b")
+    return lambda text: bool(pattern.search(_place(text)))
+
+
+def places_wanted(db: Session, seekers: Seekers) -> Callable[[str], bool]:
+    """Whether a location is in any user's country, for narrowing very large boards."""
+    codes = {seekers.get(db, uid).pref.search_country for uid in db.scalars(select(User.id))}
+    tests = [in_country(c) for c in codes]
+    return lambda text: any(t(text) for t in tests)
 
 
 def anyone_explores(db: Session) -> bool:
@@ -167,6 +213,13 @@ def match_explorers(
                 n += 1
         added += n
     return added
+
+
+def wanted_by_anyone(company: Company, raw: RawJob, explorers: list[Seeker]) -> bool:
+    return any(
+        fits(s.profile, raw.title, raw.location, raw.work_mode, raw.jd_text, company.name)
+        for s in explorers
+    )
 
 
 def explore_due(db: Session, limit: int) -> list[Company]:
@@ -430,6 +483,57 @@ def seed_startups(db: Session, users: list[User], client: httpx.Client, seekers:
         state.last_message = (
             f"{len(mine)} hiring startups in your regions; {new} new to the app. Their job "
             "boards are looked for a few an hour."
+        )
+        state.next_run_at = now + STARTUPS_EVERY
+        db.commit()
+    return {"new_companies": created}
+
+
+def seed_companies(db: Session, users: list[User], client: httpx.Client, seekers: Seekers) -> dict:
+    """Add listed tech companies hiring in each user's country, weekly. Their boards are
+    already known, so they're read from the next runs on."""
+    now = now_utc()
+    due: list[tuple[str, SourceState]] = []
+    for u in users:
+        seeker = seekers.get(db, u.id)
+        state = _state(db, u.id, "companies")
+        if not (seeker.pref.discover_startups and seeker.can_explore):
+            continue
+        if state.next_run_at is None or aware(state.next_run_at) <= now:
+            due.append((seeker.pref.search_country, state))
+    db.commit()
+    if not due:
+        return {}
+    try:
+        hiring = feeds.companies_hiring(client, {c: in_country(c) for c, _ in due})
+    except feeds.FeedError as exc:
+        for _, state in due:
+            state.last_run_at, state.last_ok = now, False
+            state.last_message = str(exc)[:500]
+            state.fail_count += 1
+            state.next_run_at = now + backoff(state.fail_count)
+        db.commit()
+        return {"error": str(exc)}
+    boards = {(c.ats, c.board_token) for c in db.scalars(select(Company)) if c.ats}
+    created = 0
+    for country, state in due:
+        new = 0
+        for item in hiring[country]:
+            if (item.ref.ats, item.ref.token) in boards:
+                continue
+            boards.add((item.ref.ats, item.ref.token))
+            known = find_company(db, item.name)
+            if known and known.ats:
+                continue  # its board was found another way
+            company = get_company(db, item.name, item.ref.ats, item.ref.token)
+            company.found_via = company.found_via or "companies"
+            company.ats_checked_at = now
+            new += 1
+        created += new
+        state.last_run_at, state.last_ok, state.fail_count = now, True, 0
+        state.results += len(hiring[country])
+        state.last_message = (
+            f"{len(hiring[country])} companies hiring in your country; {new} new to the app."
         )
         state.next_run_at = now + STARTUPS_EVERY
         db.commit()

@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -37,6 +38,43 @@ class LLMConfig:
     base_url: str
     model: str
     api_key: str
+
+
+@dataclass
+class Quota:
+    """The provider's daily request limit, as its last answer reported it."""
+
+    limit: int
+    remaining: int
+    at: float  # time.monotonic()
+
+
+# Automatic work (reading job descriptions and alert emails) stops when less than this share of
+# the day's requests is left, so what the user asks for (tailoring, imports) still works.
+BACKGROUND_RESERVE = 0.25
+QUOTA_STALE_S = 50 * 60  # an older report is checked again: the hourly run may try once
+_quotas: dict[tuple[str, str, str], Quota] = {}
+
+
+def _note_quota(conf: LLMConfig, resp: httpx.Response) -> None:
+    """Groq reports its requests-per-day limit in these headers on every answer. Providers
+    that don't send them are never held back."""
+    try:
+        limit = int(resp.headers["x-ratelimit-limit-requests"])
+        remaining = int(resp.headers["x-ratelimit-remaining-requests"])
+    except (KeyError, ValueError):
+        return
+    key = (conf.base_url, conf.model, conf.api_key)
+    _quotas[key] = Quota(limit, remaining, time.monotonic())
+
+
+def background_ok(conf: LLMConfig) -> bool:
+    """Whether automatic work may use the model now, or should leave the rest of today's
+    requests to the user."""
+    q = _quotas.get((conf.base_url, conf.model, conf.api_key))
+    if q is None or time.monotonic() - q.at > QUOTA_STALE_S:
+        return True
+    return q.remaining > q.limit * BACKGROUND_RESERVE
 
 
 def config_for(db: Session, user: User, settings: Settings) -> LLMConfig | None:
@@ -133,6 +171,7 @@ def chat_json(
     finally:
         if own:
             client.close()
+    _note_quota(conf, resp)
     if resp.status_code in (401, 403):
         raise LLMError("The AI provider rejected the API key. Check it on the Setup screen.")
     if resp.status_code == 429:

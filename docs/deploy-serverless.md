@@ -9,7 +9,7 @@ EmployExpress runs on three free services, with no server of your own to look af
 | Database | Turso (hosted SQLite) | 5 GB, 500M row reads and 10M row writes a month, 1 day point-in-time restore |
 | Web UI | Cloudflare Pages | Unlimited static requests; 100K API proxy requests a day |
 | Nightly backups | Cloudflare R2 | 10 GB |
-| AI model | Groq free plan (unchanged) | About 1,000 requests and 200K tokens a day per model |
+| AI model | Groq free plan (unchanged) | Daily request and token limits per model, shown on your Groq limits page |
 
 The API scales to zero when nobody is using it, so the first request after a quiet spell takes a
 few seconds (a "cold start"). Everything you need to run is done in the browser, including the

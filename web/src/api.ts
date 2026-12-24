@@ -223,7 +223,7 @@ export type WatchResult = { company: WatchedCompany; message: string; new_jobs: 
 export type Suggestion = {
   company: WatchedCompany
   alert_jobs: number
-  found_via: 'alert' | 'search' | 'startups' | 'explore' | ''
+  found_via: 'alert' | 'search' | 'startups' | 'companies' | 'explore' | ''
 }
 
 export type MatchStatus = 'new' | 'shown' | 'saved' | 'dismissed'
@@ -294,7 +294,7 @@ export type DiscoveryStatus = {
 }
 
 export type SourceHealth = {
-  source: 'adzuna' | 'jooble' | 'himalayas' | 'startups'
+  source: 'adzuna' | 'jooble' | 'himalayas' | 'startups' | 'companies'
   label: string
   enabled: boolean
   needs_key: boolean

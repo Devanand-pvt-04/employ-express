@@ -342,7 +342,7 @@ function FoundForYou({ status }: { status: DiscoveryStatus }) {
             ) : s.last_run_at ? (
               <span className={s.last_ok === false ? 'error' : ''}>
                 {ago(s.last_run_at)}, {s.last_message}
-                {s.source !== 'startups' && ` ${s.added} jobs added so far.`}
+                {s.source !== 'startups' && s.source !== 'companies' && ` ${s.added} jobs added so far.`}
               </span>
             ) : (
               'runs in the next hourly check'
@@ -353,7 +353,7 @@ function FoundForYou({ status }: { status: DiscoveryStatus }) {
           <li>
             <span className="strong">Exploring</span>: {ex.companies} boards you don't watch are read daily, and
             postings that fit your target roles join your inbox. {ex.startups_with_board} of {ex.startups_listed}{' '}
-            listed startups have a board the app can read.
+            listed companies have a board the app can read.
           </li>
         )}
       </ul>

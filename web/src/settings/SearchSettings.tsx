@@ -229,7 +229,7 @@ export default function SearchSettings() {
               disabled={!p.discover_explore}
               onChange={(e) => set('discover_startups', e.target.checked)}
             />
-            Add hiring startups in my country (from Y Combinator's public list) to the companies explored
+            Add companies hiring in my country (from public lists of startups and tech companies) to the ones explored
           </label>
         </fieldset>
         <label className="narrow">
