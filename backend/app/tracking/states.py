@@ -2,10 +2,11 @@
 
 from datetime import datetime, timedelta
 
+from sqlalchemy import and_, exists, not_
 from sqlalchemy.orm import Session
 
 from app.discovery.store import now_utc
-from app.models import Application, ApplicationEvent, Document, Preference
+from app.models import Application, ApplicationEvent, Document, Match, Preference
 
 LABELS = {
     "saved": "Saved",
@@ -24,6 +25,8 @@ RANK = {
     "offer": 5,
 }  # fmt: skip
 CLOSED = ("rejected", "withdrawn")
+# Not submitted yet: dismissing the job takes these off the tracker.
+NOT_APPLIED = ("saved", "applying")
 # States still waiting on the company: ghosting and follow-ups apply to these.
 WAITING = ("applied", "screening", "interview")
 # What each kind of email means for the status (TRK-2).
@@ -34,6 +37,18 @@ STATE_FOR_EMAIL = {
     "offer": "offer",
     "rejection": "rejected",
 }
+
+
+def on_tracker():
+    """SQL condition for the applications the tracker shows: all but those not submitted yet whose
+    job was dismissed. They're hidden, not deleted, so restoring the job brings back their notes
+    and timeline, and a later "we received your application" email still finds them."""
+    dismissed = exists().where(
+        Match.user_id == Application.user_id,
+        Match.job_id == Application.job_id,
+        Match.status == "dismissed",
+    )
+    return not_(and_(Application.state.in_(NOT_APPLIED), dismissed))
 
 
 def advances(current: str, new: str) -> bool:
