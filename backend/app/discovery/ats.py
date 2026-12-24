@@ -348,9 +348,15 @@ def _wd_facets(facets, wanted: Callable[[str], bool]) -> dict[str, list[str]]:
     return {}
 
 
+def _wd_place(text: str) -> str:
+    """Many sites write "India - Bangalore"; the app's dedupe expects the city first."""
+    parts = [p.strip() for p in str(text or "").split(" - ")]
+    return f"{parts[1]}, {parts[0]}" if len(parts) == 2 and all(parts) else " - ".join(parts)
+
+
 def _wd_item(j: dict, site_url: str) -> RawJob:
     path = str(j.get("externalPath") or "").lstrip("/")
-    location = str(j.get("locationsText") or "").strip()
+    location = _wd_place(j.get("locationsText"))
     if re.fullmatch(r"\d+ locations?", location, re.I):
         location = ""  # the description step fills in which
     return RawJob(
@@ -402,7 +408,7 @@ def workday_one(token: str, job_id: str, client: httpx.Client) -> RawJob | None:
     if not info.get("title"):
         return None
     places = [info.get("location"), *(info.get("additionalLocations") or [])]
-    location = " / ".join(str(p) for p in places if p)
+    location = " / ".join(_wd_place(p) for p in places if p)
     jd = html_to_text(info.get("jobDescription") or "")
     return RawJob(
         external_id=job_id,
@@ -412,7 +418,8 @@ def workday_one(token: str, job_id: str, client: httpx.Client) -> RawJob | None:
         jd_text=jd,
         work_mode=work_mode_from(location, str(info.get("remoteType") or "")),
         posted_at=_wd_posted(str(info.get("postedOn") or "")),
-        company=str((data.get("hiringOrganization") or {}).get("name") or ""),
+        # hiringOrganization is a legal entity ("621 Acme India Private Limited Pune Branch"),
+        # so the company's name is left to the caller.
         partial=not jd,
     )
 

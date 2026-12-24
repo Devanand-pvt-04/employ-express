@@ -500,7 +500,7 @@ class FakeWorkday:
             {
                 "title": "Backend Engineer" if n == 0 else f"Accountant {n}",
                 "externalPath": f"/job/India-Bengaluru/Role_JR{n}",
-                "locationsText": "2 Locations" if n == 0 else "Bengaluru, India",
+                "locationsText": "2 Locations" if n == 0 else "India - Bengaluru",
                 "postedOn": "Posted 3 Days Ago",
             }
             for n in range(45)
@@ -522,13 +522,14 @@ class FakeWorkday:
                 return httpx.Response(404, json={})
             info = {
                 "title": job["title"],
-                "location": "Bengaluru, India",
+                "location": "India - Bengaluru",
                 "additionalLocations": ["Pune, India"],
                 "jobDescription": "<p>Python and SQL.</p>",
                 "externalUrl": f"https://megacorp.wd5.myworkdayjobs.com/Careers{path}",
             }
             return httpx.Response(
-                200, json={"jobPostingInfo": info, "hiringOrganization": {"name": "Megacorp"}}
+                200,
+                json={"jobPostingInfo": info, "hiringOrganization": {"name": "9 Mega Pvt Ltd"}},
             )
         body = json.loads(request.content)
         self.bodies.append(body)
@@ -598,6 +599,8 @@ def test_workday_board_is_narrowed_to_the_country():
         assert wd.bodies[-1]["appliedFacets"] == {"locationCountry": ["in1"]}
         assert jobs[0].location == "" and jobs[1].location == "Bengaluru, India"
         assert jobs[0].posted_at is not None
+        one = ats.fetch_one("workday", WD_TOKEN, jobs[1].external_id, c)
+        assert one.company == "" and one.location == "Bengaluru, India / Pune, India"
         everything = ats.fetch_board("workday", WD_TOKEN, c)
         assert len(everything) == 46 and everything.complete is True
 
