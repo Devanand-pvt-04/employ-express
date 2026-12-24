@@ -26,6 +26,8 @@ SYSTEM = (
     '"REST APIs", "System design"). No soft skills, no degrees. At most 15 required and 10 nice '
     "to have. Skills under headings such as 'good to have', 'bonus' or 'preferred' are nice to "
     "have.\n"
+    '- When any one of several will do ("Java, Python or Go"), give them as one entry: '
+    '"Java / Python / Go".\n'
     "- years_min / years_max: the years of work experience asked for, as numbers "
     '("3+ years" is 3 and null).\n'
     "- location: the city or cities, or Remote, as written. work_mode: remote, hybrid, onsite "

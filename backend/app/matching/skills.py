@@ -85,6 +85,34 @@ def find_in_text(names: dict[str, str], text: str) -> list[str]:
     return [shown for c, shown in names.items() if in_text(c, text)]
 
 
+# Named after another skill, but not a part of it.
+_OWN_THING = {"react native", "sql server"}
+# Knowing the first means knowing the second.
+_IMPLIES = {
+    "typescript": ("javascript",), "react": ("javascript",), "angular": ("javascript",),
+    "vue": ("javascript",), "next.js": ("react", "javascript"), "react native": ("react",),
+    "node.js": ("javascript",), "express": ("node.js", "javascript"),
+    "nest.js": ("node.js", "javascript"), "django": ("python",), "flask": ("python",),
+    "fastapi": ("python", "rest api"), "pandas": ("python",), "pytorch": ("python",),
+    "spring boot": ("spring", "java"), "spring": ("java",), "hibernate": ("java",),
+    "rails": ("ruby",), "laravel": ("php",), "postgresql": ("sql",), "mysql": ("sql",),
+    "sqlite": ("sql",), "sql server": ("sql",), "github actions": ("ci/cd",),
+    "jenkins": ("ci/cd",), "tailwind": ("css",), "flutter": ("dart",),
+}  # fmt: skip
+
+
+def knows(job_skill: str, have: dict[str, str]) -> bool:
+    """Like covers, for matching: also counts what a skill implies (PostgreSQL means SQL), and
+    any one of several alternatives ("Java / Python / Go"). Resumes use covers, which is
+    stricter, so nothing implied is ever claimed."""
+    implied = {i: i for h in have for i in _IMPLIES.get(h, ())}
+    everything = {**implied, **have}
+    if covers(job_skill, everything):
+        return True
+    parts = re.split(r"\s*/\s*|\s+or\s+|\s*\|\s*", job_skill or "")
+    return len(parts) > 1 and any(covers(x, everything) for x in parts)
+
+
 def covers(job_skill: str, have: dict[str, str]) -> bool:
     """Whether the user's skills (canonical name -> display name) cover a skill a job asks
     for: the same skill, or a broader one ("AWS" covers "AWS Lambda")."""
@@ -93,6 +121,8 @@ def covers(job_skill: str, have: dict[str, str]) -> bool:
         return False
     if c in have:
         return True
+    if c in _OWN_THING:
+        return False
     words = set(c.split())
     return any(" " not in h and h in words for h in have) or any(
         " " in h and set(h.split()) <= words for h in have
