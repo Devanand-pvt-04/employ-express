@@ -17,11 +17,11 @@ from sqlalchemy.orm import Session
 
 from app.discovery.ats import BoardError, RawJob, fetch_one, find_ats_in_html, parse_ats_url
 from app.discovery.http import NEVER_FETCH, Robots, never_fetch  # noqa: F401  (re-exported)
-from app.discovery.text import html_to_text, work_mode_from
+from app.discovery.text import clip, html_to_text, work_mode_from
 from app.models import Job, JobSource
 
 MAX_ATTEMPTS = 3
-ATS_SITES = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
+ATS_SITES = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday")
 
 
 @dataclass
@@ -163,6 +163,8 @@ def fill_jd(db: Session, job: Job, client: httpx.Client, robots: Robots) -> bool
             if raw and raw.jd_text:
                 job.jd_text, job.partial = raw.jd_text, False
                 job.url = raw.url or job.url
+                job.location = job.location or clip(raw.location, 300)
+                job.work_mode = job.work_mode or raw.work_mode
                 return True
     urls = [job.url] + [s.url for s in sources if s.url and s.url != job.url]
     for url in urls:

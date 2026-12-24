@@ -11,15 +11,19 @@ The startup list (Y Combinator companies that are hiring, published daily by the
 as a static JSON file on GitHub) isn't a job feed: it names companies, whose boards the app then
 looks for and reads like any other (see explore.py).
 
+The company list (open-jobs-data) does the same for companies whose board is already known.
+
 A failing feed raises FeedError; the others carry on.
 """
 
+import csv
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
 
-from app.discovery.ats import parse_ats_url
+from app.discovery.ats import FETCHERS, AtsRef, parse_ats_url
 from app.discovery.text import clip, html_to_text, work_mode_from
 
 
@@ -238,6 +242,70 @@ def hiring_startups(client: httpx.Client) -> list[Startup]:
             )
         )
     return out
+
+
+# --- company list -------------------------------------------------------------------------
+
+# github.com/ConorsCode/open-jobs-data (MIT) reads the public boards of a few hundred tech
+# companies every day. companies.json names each one's board; jobs.csv says where each posting
+# is, which tells who is hiring in a country.
+COMPANY_LIST = "https://raw.githubusercontent.com/ConorsCode/open-jobs-data/main"
+
+
+@dataclass
+class ListedCompany:
+    name: str
+    ref: AtsRef
+
+
+def _listed_ref(c: dict) -> AtsRef | None:
+    platform = c.get("platform")
+    if platform not in FETCHERS:
+        return None
+    if platform == "workday":
+        w = c.get("workday") or {}
+        if not (w.get("tenant") and w.get("shard") and w.get("site")):
+            return None
+        return AtsRef("workday", f"{w['tenant']}.{w['shard']}/{w['site']}")
+    return AtsRef(platform, str(c["slug"])) if c.get("slug") else None
+
+
+def companies_hiring(
+    client: httpx.Client, places: dict[str, Callable[[str], bool]]
+) -> dict[str, list[ListedCompany]]:
+    """Listed companies with a readable board and an open posting in each country asked for.
+    `places` maps a country to a test of whether a location is in it."""
+    name = "The company list"
+    data = _answer(_call(name, lambda: client.get(f"{COMPANY_LIST}/companies.json")), name)
+    if not isinstance(data, list):
+        raise FeedError("The company list wasn't a list.")
+    refs = {
+        str(c["name"]): ref
+        for c in data
+        if isinstance(c, dict) and c.get("name") and (ref := _listed_ref(c))
+    }
+    hiring: dict[str, set[str]] = {country: set() for country in places}
+
+    def scan() -> None:
+        # Several MB: read line by line, so it never sits in memory whole.
+        with client.stream("GET", f"{COMPANY_LIST}/data/jobs.csv") as resp:
+            if resp.status_code != 200:
+                raise FeedError(f"{name} answered with HTTP {resp.status_code}.")
+            for row in csv.DictReader(resp.iter_lines()):
+                company = row.get("company") or ""
+                if company not in refs:
+                    continue
+                # Workday rows may say "5 Locations", but their id is a path naming the first.
+                where = f"{row.get('locations') or ''} {row.get('jobId') or ''}"
+                for country, inside in places.items():
+                    if company not in hiring[country] and inside(where):
+                        hiring[country].add(company)
+
+    _call(name, scan)
+    return {
+        country: [ListedCompany(n, refs[n]) for n in sorted(names)]
+        for country, names in hiring.items()
+    }
 
 
 def ats_of(url: str):

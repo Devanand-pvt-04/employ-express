@@ -77,7 +77,8 @@ class Preference(Base):
     # Read the boards of companies the app came across, not only the watched ones, and keep
     # the postings that fit the target roles.
     discover_explore: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Add hiring startups from public startup lists (Y Combinator's) in the user's regions to
+    # Add companies hiring in the user's country, from public lists (Y Combinator's startups and
+    # open-jobs-data's tech companies), to
     # the companies explored.
     discover_startups: Mapped[bool] = mapped_column(Boolean, default=True)
     # ISO country code that job-site searches are run in.
@@ -183,7 +184,7 @@ class ResumeContact(Base):
 
 # --- Discovery (Milestone 3) ---------------------------------------------------------------
 
-ATS_KINDS = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
+ATS_KINDS = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday")
 JOB_SOURCES = ("ats", "alert_email", "manual", "extension", "search")
 MATCH_STATUSES = ("new", "shown", "saved", "dismissed")
 
@@ -212,7 +213,8 @@ class Company(Base):
     poll_message: Mapped[str] = mapped_column(Text, default="")
     fail_count: Mapped[int] = mapped_column(Integer, default=0)
     open_jobs: Mapped[int] = mapped_column(Integer, default=0)
-    # How the app first came across it, when nobody added it: alert / search / startups.
+    # How the app first came across it, when nobody added it: alert / search /
+    # startups / companies (the two public lists).
     found_via: Mapped[str] = mapped_column(String(20), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -398,7 +400,7 @@ class SourceState(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    source: Mapped[str] = mapped_column(String(20))  # adzuna / jooble / himalayas / startups
+    source: Mapped[str] = mapped_column(String(20))  # a search site, startups or companies
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_ok: Mapped[bool | None] = mapped_column(Boolean, default=None)

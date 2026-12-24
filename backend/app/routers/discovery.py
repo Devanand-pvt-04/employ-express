@@ -81,6 +81,13 @@ BOARD_URLS = {
 }
 
 
+def _board_url(c: Company) -> str | None:
+    if c.ats == "workday" and c.board_token and "/" in c.board_token:
+        host, site = c.board_token.split("/", 1)
+        return f"https://{host}.myworkdayjobs.com/{site}"
+    return BOARD_URLS[c.ats].format(c.board_token) if c.ats in BOARD_URLS else None
+
+
 def company_out(c: Company) -> CompanyOut:
     return CompanyOut(
         id=c.id,
@@ -89,7 +96,7 @@ def company_out(c: Company) -> CompanyOut:
         ats=c.ats,
         ats_label=ats.LABELS.get(c.ats or ""),
         board_token=c.board_token,
-        board_url=BOARD_URLS[c.ats].format(c.board_token) if c.ats in BOARD_URLS else None,
+        board_url=_board_url(c),
         last_polled_at=c.last_polled_at,
         next_poll_at=c.next_poll_at,
         poll_ok=c.poll_ok,
@@ -148,6 +155,7 @@ def _watch(db: Session, user: User, company: Company, client) -> WatchResult:
         raise HTTPException(422, f"A watch list holds up to {MAX_WATCHED} companies.")
     if db.scalar(select(Watch).where(Watch.user_id == user.id, Watch.company_id == company.id)):
         return WatchResult(company=company_out(company), message=f"{company.name} is on your list.")
+    watched_before = db.scalar(select(Watch.id).where(Watch.company_id == company.id).limit(1))
     db.add(Watch(user_id=user.id, company_id=company.id))
     db.add(company)
     db.commit()
@@ -164,7 +172,8 @@ def _watch(db: Session, user: User, company: Company, client) -> WatchResult:
 
         before = count()
         last = aware(company.last_polled_at)
-        if last is None or now_utc() - last > discovery.POLL_EVERY:
+        # A board read only for exploring kept just the postings that fit someone.
+        if last is None or not watched_before or now_utc() - last > discovery.POLL_EVERY:
             discovery.poll_company(db, company, client)
         # Another user may have polled it already: its open jobs join this user's inbox.
         # Only postings on its board: jobs from other people's alert emails stay theirs.
@@ -188,8 +197,8 @@ def _watch(db: Session, user: User, company: Company, client) -> WatchResult:
     else:
         message = (
             f"Added {company.name}, but no supported job board was found (Greenhouse, Lever, "
-            "Ashby, Workable or SmartRecruiters), so it can't be checked. Paste the link of one "
-            "of its job postings to try again."
+            "Ashby, Workable, SmartRecruiters or Workday), so it can't be checked. Paste the link "
+            "of one of its job postings to try again."
         )
     return WatchResult(company=company_out(company), message=message, new_jobs=new_jobs)
 
@@ -205,7 +214,7 @@ def add_company(body: WatchIn, user: User = Depends(current_user), db: Session =
                     name = ats.greenhouse_name(ref.token, client) or ""
                 except ats.BoardError:
                     name = ""
-            name = name or ref.token.replace("-", " ").title()
+            name = name or ref.label
             company = get_company(db, name, ref.ats, ref.token)
         else:
             if not body.name:
@@ -313,7 +322,7 @@ def suggestions(user: User = Depends(current_user), db: Session = Depends(get_db
             return "alert"
         if "search" in got:
             return "search"
-        return "startups" if c.found_via == "startups" else "explore"
+        return c.found_via if c.found_via in explore.LIST_SOURCES else "explore"
 
     return [SuggestionOut(company=company_out(c), alert_jobs=n, found_via=how(c)) for c, n in rows]
 
@@ -347,7 +356,10 @@ def dismiss_suggestion(
 
 # --- jobs ----------------------------------------------------------------------------------
 
-SITE_LABELS = {**alerts.SITES, **{k: v for k, v in explore.LABELS.items() if k != "startups"}}
+SITE_LABELS = {
+    **alerts.SITES,
+    **{k: v for k, v in explore.LABELS.items() if k not in explore.LIST_SOURCES},
+}
 
 
 def _role_terms(db: Session, user: User) -> list[set[str]]:
@@ -579,7 +591,7 @@ def add_job(
             work_mode, posted_at = page.work_mode, page.posted_at
             if page.ats and page.token:
                 board = ats.AtsRef(page.ats, page.token)
-                company_name = company_name or page.token.replace("-", " ").title()
+                company_name = company_name or board.label
     if jd_text and not (title and company_name):
         conf = llm.config_for(db, user, settings)
         if conf:
@@ -711,11 +723,11 @@ def _source_health(db: Session, user: User) -> list[SourceHealth]:
         )
     )
     out = []
-    for source in (*explore.SEARCH_SOURCES, "startups"):
+    for source in (*explore.SEARCH_SOURCES, *explore.LIST_SOURCES):
         st = states.get(source)
         enabled = (
             pref.discover_search is not False
-            if source != "startups"
+            if source not in explore.LIST_SOURCES
             else pref.discover_startups is not False and pref.discover_explore is not False
         )
         out.append(
@@ -741,9 +753,9 @@ def _explore_health(db: Session, user: User) -> ExploreHealth:
     watched = select(Watch.company_id).where(Watch.user_id == user.id)
     count = func.count(Company.id)
     explored = db.scalar(select(count).where(Company.ats.is_not(None), Company.id.not_in(watched)))
-    startups = db.scalar(select(count).where(Company.found_via == "startups"))
+    startups = db.scalar(select(count).where(Company.found_via.in_(explore.LIST_SOURCES)))
     with_board = db.scalar(
-        select(count).where(Company.found_via == "startups", Company.ats.is_not(None))
+        select(count).where(Company.found_via.in_(explore.LIST_SOURCES), Company.ats.is_not(None))
     )
     jobs = db.scalar(
         select(func.count(Match.id)).where(

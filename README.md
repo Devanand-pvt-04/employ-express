@@ -39,7 +39,7 @@ tokens and API keys can't be decrypted and you'll need to enter them again.
 | Database | Turso (hosted SQLite), 5 GB free | $0 |
 | Web UI | Cloudflare Pages, which also forwards `/api` to Cloud Run | $0 |
 | Nightly backups | Cloudflare R2, 10 GB free | $0 |
-| AI model | Groq free plan (about 1,000 requests and 200K tokens a day per model) | $0 |
+| AI model | Groq free plan (daily request and token limits per model; see Groq's limits page) | $0 |
 | Digests | Your job Gmail (SMTP) and your own Telegram bot | $0 |
 
 ## Sharing with friends
@@ -73,7 +73,7 @@ the database. Nothing user-specific is hardcoded.
 | `EE_BACKUP_S3_*` | empty | S3-compatible storage (Cloudflare R2) for nightly backups. See the deploy guide. |
 | `EE_DISCOVERY_BUDGET_SECONDS` | `600` | How long one hourly discovery run may work before leaving the rest for the next. |
 | `EE_MATCH_BUDGET_SECONDS` | `150` | How long scoring may work in each hourly run. |
-| `EE_MATCH_AI_PER_RUN` | `3` | Job descriptions the AI model reads per hourly run, per API key (about 72 a day, inside Groq's free daily tokens). The rest are scored on keywords until their turn. |
+| `EE_MATCH_AI_PER_RUN` | `3` | Job descriptions the AI model reads per hourly run, per API key (about 72 a day, inside Groq's free daily tokens). Reading pauses when under a quarter of the day's requests, as the provider reports them, is left. The rest are scored on keywords until their turn. |
 | `EE_APP_URL` | empty | The web UI's address (for example `https://employexpress.pages.dev`), linked from digests. |
 
 ## What Milestone 1 includes
@@ -103,7 +103,7 @@ On the **Jobs** screen and the **Companies** tab of Preferences.
 
 | Spec ID | What you get |
 | --- | --- |
-| DISC-1 | Company watch list: paste a careers page or job link, or type the name, and the app finds the company's Greenhouse, Lever, Ashby, Workable or SmartRecruiters board |
+| DISC-1 | Company watch list: paste a careers page or job link, or type the name, and the app finds the company's Greenhouse, Lever, Ashby, Workable, SmartRecruiters or Workday board |
 | DISC-2 | Watched boards are read once a day through their public job feeds (hourly run, each company at most daily, slower retries when a board fails). New, changed and closed postings are recorded, and each board's health is shown |
 | DISC-3 | Job alert emails in your job inbox are read over IMAP, read-only (they stay unread): LinkedIn, Naukri, Indeed, Wellfound, Instahyre and Cutshort, plus any email with Greenhouse, Lever, Ashby or Workable job links. Forwarded alerts work too. When a card can't be read, the AI model fills in the title and company; alerts that still can't be read are listed on the Jobs screen |
 | DISC-4 | The full description comes from the ATS feed, or from a public job page's structured data where robots.txt allows. LinkedIn, Naukri and Indeed pages are never fetched; those jobs keep the alert snippet and show "Snippet only" |
@@ -121,7 +121,7 @@ this and what the app does.
 | --- | --- |
 | DISC-8 | Daily job-site searches for your target roles in your locations: Himalayas (remote jobs, no key), Adzuna and Jooble (free keys, added on Setup) |
 | DISC-9 | Explore: the boards of companies the app comes across (alerts, searches, other people's watch lists, the startup list) are read daily, and postings that fit your target roles and pass your filters join your inbox |
-| DISC-10 | Hiring startups in your country from Y Combinator's public list are added to the companies explored, and their boards are found from their websites |
+| DISC-10 | Hiring startups in your country from Y Combinator's public list are added to the companies explored, and their boards are found from their websites. Tech companies with open jobs in your country join from [open-jobs-data](https://github.com/ConorsCode/open-jobs-data), a public list that already names their boards |
 
 ## What Milestone 4 includes
 
@@ -131,6 +131,7 @@ On the **Jobs** screen and the **Daily digest** section of Preferences.
 | --- | --- |
 | MATCH-1 | The AI model reads each full job description once (shared by everyone whose inbox has it) into required and nice-to-have skills, years of experience, location, work mode, pay and seniority. The parsed fields show when you open a job |
 | MATCH-2 | Every job gets a fit score from 0 to 100: title against your target roles (25), skills against your stacks and fact bank (40), experience against your band (15), location and work mode (10), include keywords (10), each with the reasons shown. The inbox sorts best match first |
+| MATCH-2 (snippets) | Alert emails and search results rarely list the skills. For those jobs, skills that aren't mentioned count as unknown, not missing, so a job with the right title and city can still reach your digest |
 | MATCH-3 | Hard filters from Preferences run first: excluded companies, exclude keywords, locations, work modes and experience band. Ruled-out jobs drop to the bottom with the reason (hidden unless you tick **Show ruled out**) and never reach the digest |
 | MATCH-4 | Company size and brand are never looked at |
 | NOT-1 | A daily digest at your time, in your timezone: the top new matches at or above your minimum score, with score and reasons. Each job is sent once. Preview it or send a test from Preferences |

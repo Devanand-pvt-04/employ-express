@@ -447,7 +447,7 @@ class WatchResult(BaseModel):
 class SuggestionOut(BaseModel):
     company: CompanyOut
     alert_jobs: int  # jobs of yours there: from alerts, searches and exploring
-    found_via: str = ""  # alert / search / startups / explore
+    found_via: str = ""  # alert / search / startups / companies / explore
 
 
 class JobSourceOut(BaseModel):
@@ -561,7 +561,7 @@ class SourceHealth(BaseModel):
 class ExploreHealth(BaseModel):
     enabled: bool
     companies: int  # boards the app reads that you don't watch
-    startups_listed: int  # companies from the startup list
+    startups_listed: int  # companies from the public lists
     startups_with_board: int
     jobs: int  # jobs in your inbox from searches and exploring
 

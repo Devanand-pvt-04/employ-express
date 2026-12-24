@@ -8,9 +8,9 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.discovery import explore, feeds
+from app.discovery import ats, explore, feeds
 from app.discovery import run as discovery
-from app.discovery.http import Refused, make_client
+from app.discovery.http import Refused, Robots, make_client
 from app.discovery.store import aware, get_company, now_utc
 from app.matching.score import load_profile
 from app.models import (
@@ -40,6 +40,8 @@ class FakeWeb(FakeBoards):
     def __init__(self):
         super().__init__()
         self.answers: dict[str, httpx.Response] = {}  # host -> forced answer (errors)
+        self.listed: list[dict] = []  # the company list
+        self.listed_jobs = "company,platform,jobId,title,locations\n"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         host = request.url.host
@@ -57,6 +59,10 @@ class FakeWeb(FakeBoards):
             return httpx.Response(200, json=feed("himalayas"))
         if host == "raw.githubusercontent.com":
             self.calls.append(str(request.url))
+            if request.url.path.endswith("/companies.json"):
+                return httpx.Response(200, json=self.listed)
+            if request.url.path.endswith("/jobs.csv"):
+                return httpx.Response(200, text=self.listed_jobs)
             return httpx.Response(200, json=feed("startups"))
         return super().handler(request)
 
@@ -374,7 +380,7 @@ def test_preferences_status_and_labels(client, db_session_factory, settings, web
             explore.run_searches(db, user, settings, c, explore.Seekers())
     status = client.get("/api/discovery/status").json()
     by = {s["source"]: s for s in status["sources"]}
-    assert set(by) == {"adzuna", "jooble", "himalayas", "startups"}
+    assert set(by) == {"adzuna", "jooble", "himalayas", "startups", "companies"}
     assert by["adzuna"]["needs_key"] and not by["adzuna"]["has_key"]
     assert by["himalayas"]["last_ok"] and by["himalayas"]["added"] == 1
     assert status["explore"]["jobs"] == 1
@@ -412,3 +418,208 @@ def test_job_search_connection_test(authed, web, monkeypatch):
     assert res["ok"] and "found 3 jobs" in res["message"]
     steps = {s["key"]: s["done"] for s in authed.get("/api/setup/steps").json()}
     assert steps["adzuna_key"] is True
+
+
+# --- company list ---------------------------------------------------------------------------
+
+
+def test_company_list_adds_companies_hiring_in_the_country(db, settings, web):
+    user = seeker_user(db, settings, keys=False)
+    seeker_user(db, settings, email="off@example.com", keys=False, discover_startups=False)
+    get_company(db, "Paytrail", "lever", "paytrail")  # already known
+    get_company(db, "Acme Labs")  # known from an alert, without a board
+    db.commit()
+    web.listed = [
+        {"name": "Acme Labs", "platform": "greenhouse", "slug": "acmelabs"},
+        {"name": "Paytrail", "platform": "lever", "slug": "paytrail"},
+        {"name": "Elsewhere", "platform": "ashby", "slug": "elsewhere"},
+        {"name": "Unread", "platform": "personio", "slug": "unread"},
+        {
+            "name": "Megacorp",
+            "platform": "workday",
+            "workday": {"tenant": "megacorp", "site": "Careers", "shard": "wd5"},
+        },
+    ]
+    web.listed_jobs = (
+        "company,platform,jobId,title,locations\n"
+        'Acme Labs,greenhouse,1,"Engineer, ""Core""","New York, Bangalore"\n'
+        "Paytrail,lever,2,Engineer,Pune\n"
+        "Elsewhere,ashby,3,Engineer,Indianapolis\n"
+        "Unread,personio,4,Engineer,Mumbai\n"
+        "Megacorp,workday,/job/India---Hyderabad/Engineer_JR1,Engineer,5 Locations\n"
+    )
+    seekers = explore.Seekers()
+    with web.client() as c:
+        users = list(db.scalars(select(User)))
+        assert explore.seed_companies(db, users, c, seekers) == {"new_companies": 2}
+        assert explore.seed_companies(db, users, c, seekers) == {}  # weekly
+    rows = {c.name: (c.ats, c.board_token, c.found_via) for c in db.scalars(select(Company))}
+    assert rows == {
+        "Paytrail": ("lever", "paytrail", ""),
+        "Acme Labs": ("greenhouse", "acmelabs", "companies"),
+        "Megacorp": ("workday", "megacorp.wd5/Careers", "companies"),
+    }
+    state = db.scalar(
+        select(SourceState).where(SourceState.source == "companies", SourceState.user_id == user.id)
+    )
+    assert state.last_ok and state.last_message.startswith("3 companies hiring")
+
+
+def test_company_list_failure_backs_off(db, settings, web):
+    user = seeker_user(db, settings, keys=False)
+    web.answers["raw.githubusercontent.com"] = httpx.Response(500)
+    with web.client() as c:
+        assert "HTTP 500" in explore.seed_companies(db, [user], c, explore.Seekers())["error"]
+    state = db.scalar(select(SourceState).where(SourceState.source == "companies"))
+    assert state.last_ok is False and state.fail_count == 1
+
+
+def test_unwatched_board_stores_only_fitting_postings(db, settings, web):
+    seeker_user(db, settings, keys=False)
+    acme = get_company(db, "Acme Labs", "greenhouse", "acmelabs")
+    db.commit()
+    with web.client() as c:
+        stats = discovery.poll_company(db, acme, c)
+        assert stats["found"] == 2 and stats["new"] == 1
+        assert [j.title for j in db.scalars(select(Job))] == ["Backend Engineer"]
+        # Once someone watches it, the rest is stored too.
+        watcher = seeker_user(db, settings, email="w@example.com", keys=False)
+        db.add(Watch(user_id=watcher.id, company_id=acme.id))
+        db.commit()
+        assert discovery.poll_company(db, acme, c)["new"] == 1
+
+
+# --- Workday ----------------------------------------------------------------------------------
+
+
+class FakeWorkday:
+    """One Workday site: 45 postings in India and one abroad, 20 to a page, country filter."""
+
+    def __init__(self, country_filter=True):
+        self.india = [
+            {
+                "title": "Backend Engineer" if n == 0 else f"Accountant {n}",
+                "externalPath": f"/job/India-Bengaluru/Role_JR{n}",
+                "locationsText": "2 Locations" if n == 0 else "Bengaluru, India",
+                "postedOn": "Posted 3 Days Ago",
+            }
+            for n in range(45)
+        ]
+        self.abroad = [
+            {"title": "Clerk", "externalPath": "/job/Ohio/Clerk_JR99", "locationsText": "Ohio"}
+        ]
+        self.country_filter = country_filter
+        self.gone: set[str] = set()
+        self.bodies: list[dict] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        base = "/wday/cxs/megacorp/Careers"
+        assert request.url.host == "megacorp.wd5.myworkdayjobs.com"
+        if request.method == "GET":
+            path = request.url.path.removeprefix(base)
+            job = next((j for j in self.india + self.abroad if j["externalPath"] == path), None)
+            if job is None or path in self.gone:
+                return httpx.Response(404, json={})
+            info = {
+                "title": job["title"],
+                "location": "Bengaluru, India",
+                "additionalLocations": ["Pune, India"],
+                "jobDescription": "<p>Python and SQL.</p>",
+                "externalUrl": f"https://megacorp.wd5.myworkdayjobs.com/Careers{path}",
+            }
+            return httpx.Response(
+                200, json={"jobPostingInfo": info, "hiringOrganization": {"name": "Megacorp"}}
+            )
+        body = json.loads(request.content)
+        self.bodies.append(body)
+        assert body["limit"] == 20
+        jobs = self.india if body["appliedFacets"] else self.india + self.abroad
+        jobs = [j for j in jobs if j["externalPath"] not in self.gone]
+        facets = [
+            {
+                "facetParameter": "locationMainGroup",
+                "values": [
+                    {
+                        "facetParameter": "locationCountry",
+                        "values": [
+                            {"descriptor": "India", "id": "in1"},
+                            {"descriptor": "United States of America", "id": "us1"},
+                        ],
+                    },
+                    {
+                        "facetParameter": "locations",
+                        "values": [{"descriptor": "Bengaluru, India", "id": "blr"}],
+                    },
+                ],
+            }
+        ]
+        at = body["offset"]
+        return httpx.Response(
+            200,
+            json={
+                "total": len(jobs) if at == 0 else 0,
+                "jobPostings": jobs[at : at + 20],
+                "facets": facets if self.country_filter else [],
+            },
+        )
+
+    def client(self) -> httpx.Client:
+        return httpx.Client(transport=httpx.MockTransport(self.handler))
+
+
+WD_TOKEN = "megacorp.wd5/Careers"
+
+
+@pytest.mark.parametrize(
+    "url, job",
+    [
+        ("https://megacorp.wd5.myworkdayjobs.com/en-US/Careers", None),
+        (
+            "https://megacorp.wd5.myworkdayjobs.com/Careers/job/India-Pune/SDE_JR1/apply",
+            "job/India-Pune/SDE_JR1",
+        ),
+        (
+            "https://megacorp.wd5.myworkdayjobs.com/wday/cxs/megacorp/Careers/job/X/SDE_JR1",
+            "job/X/SDE_JR1",
+        ),
+    ],
+)
+def test_workday_links(url, job):
+    ref = ats.parse_ats_url(url)
+    assert (ref.ats, ref.token, ref.job_id) == ("workday", WD_TOKEN, job)
+    assert ref.label == "Megacorp"
+
+
+def test_workday_board_is_narrowed_to_the_country():
+    wd = FakeWorkday()
+    with wd.client() as c:
+        jobs = ats.fetch_board("workday", WD_TOKEN, c, explore.in_country("in"))
+        assert len(jobs) == 45 and jobs.complete is False
+        assert wd.bodies[-1]["appliedFacets"] == {"locationCountry": ["in1"]}
+        assert jobs[0].location == "" and jobs[1].location == "Bengaluru, India"
+        assert jobs[0].posted_at is not None
+        everything = ats.fetch_board("workday", WD_TOKEN, c)
+        assert len(everything) == 46 and everything.complete is True
+
+
+def test_workday_poll_fills_descriptions_and_closes_what_is_gone(db, settings):
+    seeker_user(db, settings, keys=False)
+    company = get_company(db, "Megacorp", "workday", WD_TOKEN)
+    db.commit()
+    wd = FakeWorkday()
+    with wd.client() as c:
+        assert discovery.poll_company(db, company, c)["new"] == 1
+        job = db.scalar(select(Job))
+        assert job.partial and job.location == ""
+        assert discovery.fill_jds(db, c, Robots(c), discovery.Budget(30), 5) == 1
+        assert not job.partial and "Python" in job.jd_text
+        assert job.location == "Bengaluru, India / Pune, India"
+
+        # Missing from a partly read board, but still there when looked up: stays open.
+        path = "/job/India-Bengaluru/Role_JR0"
+        wd.india[0]["title"] = "Backend Engineer"
+        wd.abroad.append(wd.india.pop(0))
+        assert discovery.poll_company(db, company, c)["closed"] == 0
+        wd.gone.add(path)
+        assert discovery.poll_company(db, company, c)["closed"] == 1
+        assert job.closed_at is not None

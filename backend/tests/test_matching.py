@@ -1,12 +1,14 @@
 """Milestone 4: JD parsing, fit scores and hard filters, scoring runs, digests."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 from sqlalchemy import select
 
 from app import llm, notify
+from app.discovery import alerts
 from app.discovery.store import now_utc
 from app.matching import digest, parse
 from app.matching import run as matching
@@ -491,3 +493,85 @@ def test_tick_runs_discovery_matching_and_digests(db_session_factory, monkeypatc
 
 def test_now_utc_is_aware():
     assert now_utc().tzinfo is not None
+
+
+# --- alert snippets -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "site, title", [("naukri", "Python Developer"), ("indeed", "Software Engineer")]
+)
+def test_alert_job_with_the_right_title_and_city_reaches_the_digest(db, site, title):
+    """An alert email never lists the skills, so their absence mustn't sink a good job."""
+    raw = (Path(__file__).parent / "fixtures" / "alerts" / f"{site}.eml").read_bytes()
+    item = next(j for j in alerts.parse_alert(raw).jobs if j.title == title)
+    user = make_user(
+        db,
+        roles=[{"title": title}],
+        stacks=["React"],
+        exp_max=3,
+        locations=["Hyderabad", "Bangalore"],
+        work_modes=[],
+    )
+    job, match = make_job(
+        db, user, title=item.title, location=item.location, jd=item.snippet, partial=True,
+        work_mode=item.work_mode,
+    )  # fmt: skip
+    matching.score_user(db, user.id)
+    assert match.score >= 60 and not match.filtered
+    assert not any("none of your skills" in r["text"] for r in match.reasons)
+    # The same words as a full description do count as missing skills.
+    job.partial = False
+    db.commit()
+    matching.score_user(db, user.id)
+    assert match.score < 60
+
+
+def test_alert_snippets_still_lose_on_title_seniority_and_experience(db):
+    user = make_user(db, work_modes=[])
+
+    def score(title, snippet="Acme · Bengaluru"):
+        job, _ = make_job(db, user, title=title, jd=snippet, partial=True, work_mode=None)
+        return score_job(load_profile(db, user.id), job, db.get(Company, job.company_id))
+
+    assert score("Sales Executive").score < 60
+    assert score("Senior Backend Engineer").score < 60
+    assert score("Backend Engineer", "Acme · 6-9 Yrs · Bengaluru").filtered
+    fit = score("Backend Engineer", "Acme · 1-3 Yrs · Bengaluru")
+    assert any("within your band" in r["text"] for r in fit.reasons)
+
+
+# --- the provider's daily limit -------------------------------------------------------------
+
+
+def test_automatic_reading_leaves_requests_for_the_user(db, settings, monkeypatch):
+    monkeypatch.setattr(llm, "_quotas", {})
+    conf = llm.LLMConfig("https://llm.example/v1", "m", "k")
+    left = {"n": 60}
+
+    def handler(request):
+        left["n"] -= 20
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "{}"}}]},
+            headers={
+                "x-ratelimit-limit-requests": "100",
+                "x-ratelimit-remaining-requests": str(left["n"]),
+            },
+        )
+
+    assert llm.background_ok(conf)  # nothing known yet
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        llm.chat_json(conf, "s", "u", client=c)
+        assert llm.background_ok(conf)  # 40 of 100 left
+        llm.chat_json(conf, "s", "u", client=c)
+        assert not llm.background_ok(conf)  # 20 left
+        user = make_user(db)
+        make_job(db, user)
+        matching.score_user(db, user.id)
+        monkeypatch.setattr(llm, "config_for", lambda *a: conf)
+        monkeypatch.setattr(parse, "parse_job", lambda *a: pytest.fail("used the reserve"))
+        stats = matching.read_jobs(db, [user], settings, matching.Budget(60), 3)
+        assert stats["read"] == 0 and stats["errors"] == []
+        monkeypatch.setattr(llm, "QUOTA_STALE_S", -1)
+        assert llm.background_ok(conf)  # an old report is checked again

@@ -15,6 +15,7 @@ const FOUND_VIA: Record<string, string> = {
   search: 'from job-site searches',
   explore: 'found by exploring its board',
   startups: 'at this startup (from the startup list)',
+  companies: 'at this company (from the company list)',
 }
 
 /** The company watch list (DISC-1), its board health and suggestions from alerts (DISC-6). */

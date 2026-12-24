@@ -22,6 +22,9 @@ from app.models import Company, Fact, Job, Preference
 W_TITLE, W_SKILLS, W_EXP, W_PLACE, W_KEYWORDS = 25, 40, 15, 10, 10
 # Without the AI's reading, missing skills can't be seen: keyword matches earn at most this share.
 KEYWORD_SKILL_CAP = 0.7
+# An alert email or search result shows a line or two, seldom the skills. Skills it doesn't
+# mention are unknown, not missing: they earn this share, and each one mentioned adds a bit.
+SNIPPET_SKILL_SHARE = 0.6
 _ORDER = ["title", "skills", "experience", "keywords", "place", "snippet"]
 
 _SENIOR_WORDS = {
@@ -53,6 +56,10 @@ _YEARS = re.compile(
     r"(?:years?|yrs?)(?:'s)?\s*(?:of\s+)?(?:\w+\s+){0,3}?(?:experience|exp\b)",
     re.I,
 )
+# A job card's own line for it: "2-5 Yrs", "3+ years". Only a whole line counts.
+_CARD_YEARS = re.compile(
+    r"\s*(\d{1,2})\s*(?:\+|(?:-|–|to)\s*(\d{1,2}))?\s*(?:years?|yrs?)\.?\s*", re.I
+)
 
 
 @dataclass
@@ -81,7 +88,7 @@ class Profile:
             "inc": self.include,
             "exc": self.exclude,
             "cos": sorted(self.excluded_companies),
-            "v": 1,
+            "v": 2,  # bump when the scoring changes, so every job is scored again
         }
         return content_hash(json.dumps(data, sort_keys=True))
 
@@ -143,6 +150,16 @@ def years_from_text(text: str) -> tuple[float | None, float | None]:
         hi = float(m.group(2)) if m.group(2) else None
         if lo <= 30 and (hi is None or lo <= hi <= 40):
             return lo, hi
+    return None, None
+
+
+def years_from_card(text: str) -> tuple[float | None, float | None]:
+    """The experience line of an alert's job card ("Zentro · 2-5 Yrs · Hyderabad")."""
+    for part in re.split(r"[·|\n]", text or ""):
+        if m := _CARD_YEARS.fullmatch(part):
+            lo, hi = float(m.group(1)), float(m.group(2)) if m.group(2) else None
+            if lo <= 30 and (hi is None or lo <= hi <= 40):
+                return lo, hi
     return None, None
 
 
@@ -226,6 +243,8 @@ def score_job(p: Profile, job: Job, company: Company) -> Result:
         if parsed
         else years_from_text(job.jd_text)
     )
+    if job.partial and lo is None and hi is None:
+        lo, hi = years_from_card(job.jd_text)
     asked = _fmt_years(lo, hi)
     exp_pts = W_EXP * 2 / 3
     title_words = set(normalize_title(job.title).split())
@@ -244,7 +263,8 @@ def score_job(p: Profile, job: Job, company: Company) -> Result:
         else:
             exp_pts = W_EXP / 3
             bad.append(("experience", f"Asks for {asked}, a little outside your band ({_band(p)})"))
-    if senior_title and p.exp_max is not None and p.exp_max < 4:
+    too_senior = senior_title and p.exp_max is not None and p.exp_max < 4
+    if too_senior:
         if lo is None and hi is None:
             exp_pts = 0
             bad.append(("experience", f"The title reads senior; your band is {_band(p)}"))
@@ -297,9 +317,17 @@ def score_job(p: Profile, job: Job, company: Company) -> Result:
             good.append(("skills", f"Nice to have that you know: {_list(nice_have, 4)}"))
     else:
         found = sk.find_in_text(p.skills, text)
-        skill_pts = W_SKILLS * KEYWORD_SKILL_CAP * min(1.0, len(found) / 4)
+        # A senior title gets no benefit of the doubt when you're early in your career.
+        unknown = job.partial and not too_senior
+        if unknown:
+            extra = KEYWORD_SKILL_CAP - SNIPPET_SKILL_SHARE
+            skill_pts = W_SKILLS * (SNIPPET_SKILL_SHARE + extra * min(1.0, len(found) / 4))
+        else:
+            skill_pts = W_SKILLS * KEYWORD_SKILL_CAP * min(1.0, len(found) / 4)
         if found:
             good.append(("skills", f"Mentions your skills: {_list(found)}"))
+        elif unknown:
+            pass  # the snippet reason below says why
         else:
             bad.append(("skills", "Mentions none of your skills"))
 
@@ -315,7 +343,9 @@ def score_job(p: Profile, job: Job, company: Company) -> Result:
     score = round(title_pts + skill_pts + exp_pts + place_pts + kw_pts)
     score = max(0, min(100, score))
     if job.partial:
-        bad.append(("snippet", "Scored from the alert's snippet only; no full description yet"))
+        bad.append(
+            ("snippet", "Scored from a short snippet, so the skills it asks for aren't known")
+        )
     reasons = [{"good": False, "text": f, "kind": "filter", "filter": True} for f in filters]
     for ok, items in ((True, good), (False, bad)):
         for kind, t in sorted(items, key=lambda kt: _ORDER.index(kt[0])):

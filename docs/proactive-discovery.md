@@ -44,6 +44,14 @@ grows from:
 - companies other people on the instance watch,
 - startups from the startup list.
 
+- tech companies with open postings in your country, from
+  [open-jobs-data](https://github.com/ConorsCode/open-jobs-data) (MIT, updated daily, read
+  weekly), which also names each company's board.
+
+On a board nobody watches, only postings that fit someone are stored. Workday sites, which can
+list thousands of jobs, are read only for the users' countries, up to 500 postings. Workday
+doesn't document the JSON its careers sites use, so that adapter may need fixing if it changes.
+
 These boards are read once a day, like watched ones, up to 30 an hour. A posting joins your
 inbox only if its title fits one of your target roles and no hard filter rules it out
 (excluded company or keyword, location, work mode, experience). At most 25 jobs from one
