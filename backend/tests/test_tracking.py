@@ -400,6 +400,72 @@ def test_board_lists_saved_jobs_not_tracked_yet(authed, db_session_factory):
     assert authed.get("/api/tracker/board").json()["saved_jobs"] == []
 
 
+def _tracked(client) -> list[tuple[str, int]]:
+    board = client.get("/api/tracker/board").json()
+    return [(a["state"], a["job_id"]) for a in board["applications"]] + [
+        ("job", j["job_id"]) for j in board["saved_jobs"]
+    ]
+
+
+@pytest.mark.parametrize("state", ["saved", "applying"])
+@pytest.mark.parametrize("bulk", [False, True])
+def test_dismissing_takes_a_job_not_applied_to_off_the_tracker(
+    authed, db_session_factory, state, bulk
+):
+    _, job_id, _ = _setup_job(authed, db_session_factory)
+
+    def set_status(status):
+        if bulk:
+            body = {"job_ids": [job_id], "status": status}
+            r = authed.post("/api/discovery/jobs/bulk", json=body)
+        else:
+            r = authed.patch(f"/api/discovery/jobs/{job_id}", json={"status": status})
+        assert r.status_code == 200, r.text
+
+    set_status("saved")
+    app_id = authed.post("/api/tracker/applications", json={"job_id": job_id}).json()["id"]
+    url = f"/api/tracker/applications/{app_id}"
+    authed.patch(url, json={"state": state, "notes": "Ask Priya"})
+    assert _tracked(authed) == [(state, job_id)]
+    assert authed.get("/api/home").json()["counts"]["active_applications"] == 1
+
+    set_status("dismissed")
+    assert _tracked(authed) == []
+    assert authed.get("/api/home").json()["counts"]["active_applications"] == 0
+
+    # Undo brings it back whole.
+    set_status("saved")
+    assert _tracked(authed) == [(state, job_id)]
+    assert authed.get(url).json()["notes"] == "Ask Priya"
+
+
+def test_dismissing_keeps_a_job_applied_to(authed, db_session_factory):
+    _, job_id, _ = _setup_job(authed, db_session_factory)
+    app_id = authed.post(
+        "/api/tracker/applications", json={"job_id": job_id, "state": "applied"}
+    ).json()["id"]
+    authed.patch(f"/api/discovery/jobs/{job_id}", json={"status": "dismissed"})
+    assert _tracked(authed) == [("applied", job_id)]
+    # Moving it back by hand doesn't make it vanish.
+    authed.patch(f"/api/tracker/applications/{app_id}", json={"state": "saved"})
+    assert _tracked(authed) == [("saved", job_id)]
+
+
+def test_applying_to_a_dismissed_job_puts_it_on_the_tracker(authed, db_session_factory):
+    _, job_id, _ = _setup_job(authed, db_session_factory)
+    authed.patch(f"/api/discovery/jobs/{job_id}", json={"status": "dismissed"})
+    authed.post("/api/tracker/applications", json={"job_id": job_id})
+    assert _tracked(authed) == [("applying", job_id)]
+
+
+def test_a_saved_job_doesnt_return_after_stop_tracking(authed, db_session_factory):
+    _, job_id, _ = _setup_job(authed, db_session_factory)
+    authed.patch(f"/api/discovery/jobs/{job_id}", json={"status": "saved"})
+    app_id = authed.post("/api/tracker/applications", json={"job_id": job_id}).json()["id"]
+    assert authed.delete(f"/api/tracker/applications/{app_id}").status_code == 204
+    assert _tracked(authed) == []
+
+
 def test_other_users_cant_touch_an_application(authed, client, db_session_factory):
     _, job_id, _ = _setup_job(authed, db_session_factory)
     app_id = authed.post("/api/tracker/applications", json={"job_id": job_id}).json()["id"]

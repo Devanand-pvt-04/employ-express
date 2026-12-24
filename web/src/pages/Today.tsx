@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ago, api, send, STATE_LABELS, when } from '../api'
+import { ago, api, dismissedText, send, STATE_LABELS, when } from '../api'
 import type { Home, JobItem } from '../api'
 import { useAuth } from '../auth'
 import { SkeletonLines } from '../components/Skeleton'
@@ -50,7 +50,7 @@ function Match({
         onReload()
       },
     }
-    if (status === 'dismissed') toast(`Dismissed ${job.title}.`, { action: undo })
+    if (status === 'dismissed') toast(dismissedText(job), { action: undo })
     else toast(`Saved ${job.title}. It's in your tracker's Saved column.`, { action: undo })
   }
 

@@ -94,6 +94,16 @@ def _owned(db: Session, user: User, app_id: int) -> tuple[Application, Job, Comp
     return row[0], row[1], row[2]
 
 
+def _match(db: Session, user: User, job_id: int) -> Match | None:
+    return db.scalar(select(Match).where(Match.user_id == user.id, Match.job_id == job_id))
+
+
+def _restore(match: Match | None) -> None:
+    """Working on a dismissed job again un-dismisses it, or the tracker would hide it."""
+    if match is not None and match.status == "dismissed":
+        match.status = "shown"
+
+
 def _pref(db: Session, user: User) -> Preference | None:
     return db.get(Preference, user.id)
 
@@ -127,7 +137,7 @@ def board(user: User = Depends(current_user), db: Session = Depends(get_db)):
         select(Application, Job, Company)
         .join(Job, Job.id == Application.job_id)
         .join(Company, Company.id == Job.company_id)
-        .where(Application.user_id == user.id)
+        .where(Application.user_id == user.id, states.on_tracker())
         .order_by(Application.last_event_at.desc(), Application.id.desc())
     ).all()
     counts = _review_counts(db, user)
@@ -184,14 +194,15 @@ def track(body: ApplicationIn, user: User = Depends(current_user), db: Session =
     """Start tracking a job, or move it on: "Apply" marks it Applying and opens the posting;
     the user confirms Applied after submitting (APP-1)."""
     row = db.execute(
-        select(Job, Company)
+        select(Job, Company, Match)
         .join(Company, Company.id == Job.company_id)
         .join(Match, Match.job_id == Job.id)
         .where(Job.id == body.job_id, Match.user_id == user.id)
     ).first()
     if row is None:
         raise HTTPException(404, "No such job")
-    job, company = row
+    job, company, match = row
+    _restore(match)
     app = db.scalar(
         select(Application).where(Application.user_id == user.id, Application.job_id == job.id)
     )
@@ -274,6 +285,8 @@ def update_application(
         app.follow_up_at = body.follow_up_at
         app.reminded_at = None
     if body.state is not None and body.state != app.state:
+        if body.state in states.NOT_APPLIED:
+            _restore(_match(db, user, job.id))
         states.move(db, app, body.state, pref=_pref(db, user))
     elif body.state == "applied" and app.document_id:
         states.mark_document_sent(db, app.document_id)
@@ -284,7 +297,10 @@ def update_application(
 
 @router.delete("/applications/{app_id}", status_code=204)
 def stop_tracking(app_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    app, _, _ = _owned(db, user, app_id)
+    app, job, _ = _owned(db, user, app_id)
+    match = _match(db, user, job.id)
+    if match is not None and match.status == "saved":
+        match.status = "shown"  # or it would come straight back as a saved job
     db.delete(app)
     db.commit()
     return Response(status_code=204)

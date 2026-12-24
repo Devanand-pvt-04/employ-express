@@ -118,7 +118,7 @@ def home(
         select(Application, Job, Company)
         .join(Job, Job.id == Application.job_id)
         .join(Company, Company.id == Job.company_id)
-        .where(Application.user_id == user.id)
+        .where(Application.user_id == user.id, states.on_tracker())
     ).all()
     active = 0
     follow_ups: list[HomeApp] = []

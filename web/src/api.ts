@@ -485,6 +485,17 @@ export type AppState =
   | 'withdrawn'
   | 'ghosted'
 
+/** Not submitted yet: removing or dismissing the job takes these off the tracker. */
+export const NOT_APPLIED: AppState[] = ['saved', 'applying']
+
+/** What dismissing a job says: one already applied to stays in the tracker. */
+export function dismissedText(job: JobItem): string {
+  const state = job.application_state
+  return state && !NOT_APPLIED.includes(state)
+    ? `Dismissed ${job.title}. It stays in your tracker as ${STATE_LABELS[state]}.`
+    : `Dismissed ${job.title}.`
+}
+
 export const STATE_LABELS: Record<AppState, string> = {
   saved: 'Saved',
   applying: 'Applying',

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ago, api, send } from '../api'
+import { ago, api, dismissedText, send } from '../api'
 import type { BulkResult, DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
 import { SkeletonLines } from '../components/Skeleton'
 import { Reasons, ScoreBadge } from '../jobs/parts'
@@ -479,7 +479,7 @@ export default function JobsPage() {
     }
     if (!undoable) return
     const undo = { label: 'Undo', run: () => setJobStatus({ ...job, status: s }, job.status, false).then(load) }
-    if (s === 'dismissed') toast(`Dismissed ${job.title}.`, { action: undo })
+    if (s === 'dismissed') toast(dismissedText(job), { action: undo })
     else if (s === 'saved') toast(`Saved ${job.title}. It's in your tracker's Saved column.`, { action: undo })
     else if (job.status === 'dismissed') toast(`Restored ${job.title} to your inbox.`)
   }

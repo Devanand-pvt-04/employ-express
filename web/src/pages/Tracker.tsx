@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { DragEvent } from 'react'
 import { Link, NavLink, useLocation, useSearchParams } from 'react-router-dom'
-import { ago, api, EMAIL_KINDS, send, STATE_LABELS, when } from '../api'
+import { ago, api, EMAIL_KINDS, NOT_APPLIED, send, STATE_LABELS, when } from '../api'
 import type {
   AppContact,
   AppEvent,
@@ -9,6 +9,7 @@ import type {
   AppState,
   Application,
   ApplicationDetail,
+  MatchStatus,
   SavedJob,
   TrackerBoard,
 } from '../api'
@@ -52,11 +53,13 @@ function Card({
   app,
   onOpen,
   onMove,
+  onRemove,
   onChanged,
 }: {
   app: Application
   onOpen: () => void
   onMove: (state: AppState) => void
+  onRemove: () => void
   onChanged: () => void
 }) {
   const iv = nextInterview(app)
@@ -90,23 +93,47 @@ function Card({
       {app.state === 'applying' && (
         <ApplyButton jobId={app.job_id} url={app.url} state="applying" applicationId={app.id} onChange={onChanged} />
       )}
-      <select
-        aria-label={`Status of ${app.title} at ${app.company}`}
-        className="state-select"
-        value={app.state}
-        onChange={(e) => onMove(e.target.value as AppState)}
-      >
-        {ALL_STATES.map((s) => (
-          <option key={s} value={s}>
-            {STATE_LABELS[s]}
-          </option>
-        ))}
-      </select>
+      <div className="card-foot">
+        <select
+          aria-label={`Status of ${app.title} at ${app.company}`}
+          className="state-select"
+          value={app.state}
+          onChange={(e) => onMove(e.target.value as AppState)}
+        >
+          {ALL_STATES.map((s) => (
+            <option key={s} value={s}>
+              {STATE_LABELS[s]}
+            </option>
+          ))}
+        </select>
+        {NOT_APPLIED.includes(app.state) && <RemoveButton title={app.title} company={app.company} onClick={onRemove} />}
+      </div>
     </li>
   )
 }
 
-function SavedCard({ job, onTracked }: { job: SavedJob; onTracked: (a: Application) => void }) {
+function RemoveButton({ title, company, onClick }: { title: string; company: string; onClick: () => void }) {
+  return (
+    <button
+      className="link danger"
+      onClick={onClick}
+      aria-label={`Remove ${title} at ${company} from the tracker`}
+      title="Take it off your tracker and dismiss the job"
+    >
+      Remove
+    </button>
+  )
+}
+
+function SavedCard({
+  job,
+  onTracked,
+  onRemove,
+}: {
+  job: SavedJob
+  onTracked: (a: Application) => void
+  onRemove: () => void
+}) {
   return (
     <li className="app-card saved-job">
       <span className="strong">{job.title}</span>
@@ -120,6 +147,7 @@ function SavedCard({ job, onTracked }: { job: SavedJob; onTracked: (a: Applicati
         <Link to={`/jobs/${job.job_id}/tailor`} className="button-link">
           Tailor
         </Link>
+        <RemoveButton title={job.title} company={job.company} onClick={onRemove} />
       </div>
     </li>
   )
@@ -453,6 +481,34 @@ export default function TrackerPage() {
     }
   }
 
+  /** Take a job not applied to yet off the board by dismissing it; Undo puts it back as it was. */
+  async function remove(jobId: number, title: string, before: 'saved' | 'shown') {
+    const setStatus = (status: MatchStatus) => send('PATCH', `/api/discovery/jobs/${jobId}`, { status })
+    setBoard(
+      (b) =>
+        b && {
+          ...b,
+          applications: b.applications.filter((a) => a.job_id !== jobId),
+          saved_jobs: b.saved_jobs.filter((j) => j.job_id !== jobId),
+        },
+    )
+    try {
+      await setStatus('dismissed')
+      toast(`Removed ${title}. It's under Dismissed in Jobs.`, {
+        action: {
+          label: 'Undo',
+          run: () =>
+            setStatus(before)
+              .then(load)
+              .catch((err) => toast((err as Error).message, { kind: 'error' })),
+        },
+      })
+    } catch (err) {
+      toast((err as Error).message, { kind: 'error' })
+      load()
+    }
+  }
+
   function drop(e: DragEvent, state: AppState) {
     e.preventDefault()
     setOver(null)
@@ -555,11 +611,17 @@ export default function TrackerPage() {
                           app={a}
                           onOpen={() => setParams({ app: String(a.id) })}
                           onMove={(s) => move(a, s)}
+                          onRemove={() => remove(a.job_id, a.title, 'shown')}
                           onChanged={load}
                         />
                       ))}
                       {saved.map((j) => (
-                        <SavedCard key={`job-${j.job_id}`} job={j} onTracked={() => load()} />
+                        <SavedCard
+                          key={`job-${j.job_id}`}
+                          job={j}
+                          onTracked={() => load()}
+                          onRemove={() => remove(j.job_id, j.title, 'saved')}
+                        />
                       ))}
                     </ul>
                     {col.key === 'saved' && empty && (

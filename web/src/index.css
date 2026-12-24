@@ -333,6 +333,9 @@ label.button-link { cursor: pointer; margin: 0; }
 .app-card .job-title { font-size: 0.92rem; }
 .app-card.saved-job { cursor: default; }
 .app-card .actions button, .app-card .button-link { padding: 0.3rem 0.6rem; font-size: 0.85rem; }
+.card-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.app-card .link.danger { font-size: 0.85rem; }
+.app-card .actions .link.danger { margin-left: auto; padding-inline: 0; }
 .state-select { font-size: 0.8rem; padding: 0.2rem 0.4rem; align-self: start; }
 .drop-zones { display: flex; gap: 0.3rem; margin-bottom: 0.5rem; }
 .drop-zone { flex: 1; text-align: center; font-size: 0.75rem; color: var(--muted); border: 2px dashed var(--border); border-radius: 6px; padding: 0.3rem 0; }
