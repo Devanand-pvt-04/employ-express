@@ -130,8 +130,7 @@ On the **Jobs** screen and the **Daily digest** section of Preferences.
 | Spec ID | What you get |
 | --- | --- |
 | MATCH-1 | The AI model reads each full job description once (shared by everyone whose inbox has it) into required and nice-to-have skills, years of experience, location, work mode, pay and seniority. The parsed fields show when you open a job |
-| MATCH-2 | Every job gets a fit score from 0 to 100: title against your target roles (25), skills against your stacks and fact bank (40), experience against your band (15), location and work mode (10), include keywords (10), each with the reasons shown. The inbox sorts best match first |
-| MATCH-2 (snippets) | Alert emails and search results rarely list the skills. For those jobs, skills that aren't mentioned count as unknown, not missing, so a job with the right title and city can still reach your digest |
+| MATCH-2 | Every job gets a fit score from 0 to 100: title against your target roles (25), skills against your stacks and fact bank (40), experience against your band (15), location and work mode (10), and include keywords and expected pay (10 each, when they apply). The reasons are shown and the inbox sorts best match first. What a posting doesn't say counts as unknown, not wrong, and failed core checks cap the score. [How the score works](docs/scoring.md) |
 | MATCH-3 | Hard filters from Preferences run first: excluded companies, exclude keywords, locations, work modes and experience band. Ruled-out jobs drop to the bottom with the reason (hidden unless you tick **Show ruled out**) and never reach the digest |
 | MATCH-4 | Company size and brand are never looked at |
 | NOT-1 | A daily digest at your time, in your timezone: the top new matches at or above your minimum score, with score and reasons. Each job is sent once. Preview it or send a test from Preferences |
@@ -180,6 +179,7 @@ inbox, alert jobs and statuses are their own.
 | TRK-5 | Notes, contacts, interview dates and a follow-up date per application, and a timeline of every status change, email and reminder. The follow-up date defaults to 7 days after applying (Preferences); the digest reminds you once when it's due |
 | NOT-1 | The daily digest gains a "Your applications" section |
 | NOT-3 | An instant Telegram message for interview invites and offers, sent on the hourly run that reads them (Preferences can turn it off) |
+| NOT-5 | An instant Telegram message for each strong new match (80 or more by default), with **Save** and **Dismiss** buttons that work in the chat. At most 3 an hour and 10 a day, silent between 22:00 and 08:00. Preferences set the score or turn it off |
 
 The job inbox only sees replies sent to the job Gmail, so apply with that address for tracking
 to pick them up. Gmail stays read-only: messages are never marked read or moved.
@@ -234,6 +234,7 @@ backend/
     coach.py          LinkedIn audit, consistency check, saved-job skills, re-upload reminder
     tracking/         application pipeline, email classifier and linking, inbox handling,
                       ghosting, instant alerts, the digest's applications section
+    telegram_bot.py   the Save and Dismiss buttons under Telegram job alerts
     jobs.py           scheduled jobs, run via POST /api/jobs/<name> (backup, tick)
     discovery/        ATS adapters, alert email parsers, JD fetch, dedupe, the hourly run,
                       job-search feeds and proactive discovery (feeds.py, explore.py)

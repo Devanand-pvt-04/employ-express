@@ -1,7 +1,7 @@
 """Scheduled jobs, triggered over HTTP so they run on serverless hosting.
 
 Cloud Scheduler calls POST /api/jobs/<name> with the X-EE-Cron-Secret header. Each job is a
-plain function that returns a small JSON-able summary.
+plain function that takes the API's public address and returns a small JSON-able summary.
 
 Cloud Scheduler's free tier has 3 jobs, so everything periodic goes through two of them:
 `backup` nightly, and `tick` hourly, which reads alert emails, polls watched companies that are
@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from app import backup, tick
 
-JOBS: dict[str, Callable[[], dict]] = {
-    "backup": backup.run,
+JOBS: dict[str, Callable[[str | None], dict]] = {
+    "backup": lambda _api_url: backup.run(),
     "tick": tick.tick,
 }

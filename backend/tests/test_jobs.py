@@ -14,7 +14,7 @@ def test_jobs_need_the_secret(client, settings):
 
 def test_job_runs(client, settings, monkeypatch):
     settings.cron_secret = "s3cret"
-    monkeypatch.setitem(jobs.JOBS, "ping", lambda: {"status": "ok"})
+    monkeypatch.setitem(jobs.JOBS, "ping", lambda api_url: {"status": "ok"})
     r = client.post("/api/jobs/ping", headers={"X-EE-Cron-Secret": "s3cret"})
     assert r.status_code == 200
     assert r.json() == {"job": "ping", "status": "ok"}

@@ -71,6 +71,9 @@ class Preference(Base):
     auto_move_status: Mapped[bool] = mapped_column(Boolean, default=True)
     # An instant Telegram message for interview invites and offers (NOT-3).
     notify_instant: Mapped[bool] = mapped_column(Boolean, default=True)
+    # An instant Telegram message for each new match at or above alert_threshold (NOT-5).
+    notify_matches: Mapped[bool] = mapped_column(Boolean, default=True)
+    alert_threshold: Mapped[int] = mapped_column(Integer, default=80)
     # Proactive discovery: jobs the app goes looking for, beyond the watch list and alerts.
     # Search job sites (Adzuna, Jooble, Himalayas) for the target roles in the locations.
     discover_search: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -332,6 +335,8 @@ class Match(Base):
     filtered: Mapped[bool] = mapped_column(Boolean, default=False)
     scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     digested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # When the instant Telegram message about it went out (NOT-5).
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     status: Mapped[str] = mapped_column(String(12), default="new")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

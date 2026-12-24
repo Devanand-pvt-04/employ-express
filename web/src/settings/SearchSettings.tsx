@@ -420,6 +420,33 @@ export default function SearchSettings() {
             Telegram me right away for interview invites and offers
           </label>
         </fieldset>
+        <fieldset className="checks">
+          <legend>Strong new matches</legend>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={p.notify_matches}
+              disabled={!p.notify_telegram}
+              onChange={(e) => set('notify_matches', e.target.checked)}
+            />
+            Telegram me within the hour, with Save and Dismiss buttons (up to 10 a day, silent from 22:00 to 08:00)
+          </label>
+          <label className="narrow">
+            Only at or above this score
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={p.alert_threshold}
+              disabled={!p.notify_telegram || !p.notify_matches}
+              onChange={(e) => set('alert_threshold', Number(e.target.value))}
+            />
+          </label>
+          <p className="muted small">
+            Jobs from LinkedIn, Naukri and Indeed emails score 75 at most, because those emails leave out the
+            description. Set 75 or lower to be alerted about them too.
+          </p>
+        </fieldset>
         <DigestPanel dirty={dirty} />
       </Section>
 

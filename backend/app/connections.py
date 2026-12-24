@@ -176,6 +176,7 @@ def test_smtp(
 # --- Telegram ------------------------------------------------------------------
 
 TELEGRAM_API = "https://api.telegram.org"
+WEBHOOK_PATH = "/api/telegram/"  # followed by the user id (app/telegram_bot.py)
 
 
 def _telegram_error(resp: httpx.Response) -> str:
@@ -238,6 +239,18 @@ def test_telegram(
             client.close()
 
 
+def _drop_own_webhook(secret: str, client: httpx.Client) -> bool:
+    """Remove the webhook this app set for its alert buttons (the next alert sets it again).
+    One set by another app is left alone."""
+    try:
+        info = client.get(f"{TELEGRAM_API}/bot{secret}/getWebhookInfo").json()
+        if WEBHOOK_PATH not in ((info.get("result") or {}).get("url") or ""):
+            return False
+        return client.post(f"{TELEGRAM_API}/bot{secret}/deleteWebhook").status_code == 200
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
 def find_telegram_chat_id(
     secret: str | None, timeout: float, client: httpx.Client | None = None
 ) -> tuple[str | None, CheckResult]:
@@ -248,12 +261,18 @@ def find_telegram_chat_id(
     client = client or httpx.Client(timeout=timeout)
     try:
         try:
-            resp = client.get(f"{TELEGRAM_API}/bot{secret}/getUpdates")
+            resp = client.get(
+                f"{TELEGRAM_API}/bot{secret}/getUpdates", params={"allowed_updates": '["message"]'}
+            )
         except httpx.HTTPError as exc:
             return None, CheckResult(ok=False, message="Couldn't reach Telegram.", detail=str(exc))
         if resp.status_code in (401, 404):
             return None, CheckResult(
                 ok=False, message="Telegram rejected the bot token.", detail=_telegram_error(resp)
+            )
+        if resp.status_code == 409 and _drop_own_webhook(secret, client):
+            return None, CheckResult(
+                ok=False, message="Send /start to your bot in Telegram, then press this again."
             )
         if resp.status_code == 409:
             return None, CheckResult(

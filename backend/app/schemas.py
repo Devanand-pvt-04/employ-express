@@ -105,6 +105,8 @@ class PreferencesIn(BaseModel):
     follow_up_after_days: int = Field(default=7, ge=0, le=90)
     auto_move_status: bool = True
     notify_instant: bool = True
+    notify_matches: bool = True
+    alert_threshold: int = Field(default=80, ge=0, le=100)
     discover_search: bool = True
     discover_explore: bool = True
     discover_startups: bool = True
