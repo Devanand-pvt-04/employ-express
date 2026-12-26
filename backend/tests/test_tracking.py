@@ -451,6 +451,30 @@ def test_dismissing_keeps_a_job_applied_to(authed, db_session_factory):
     assert _tracked(authed) == [("saved", job_id)]
 
 
+@pytest.mark.parametrize("state", ["applied", "interview", "rejected", "ghosted"])
+def test_a_job_applied_to_leaves_the_jobs_page(authed, db_session_factory, state):
+    _, job_id, _ = _setup_job(authed, db_session_factory)
+
+    def listed(view):
+        page = authed.get(f"/api/discovery/jobs?view={view}").json()
+        assert page["total"] == len(page["items"])
+        return job_id in [j["id"] for j in page["items"]]
+
+    authed.patch(f"/api/discovery/jobs/{job_id}", json={"status": "saved"})
+    body = {"job_id": job_id, "state": "applying"}
+    app = authed.post("/api/tracker/applications", json=body).json()
+    assert all(listed(v) for v in ("inbox", "saved", "all"))  # not submitted yet
+
+    url = f"/api/tracker/applications/{app['id']}"
+    authed.patch(url, json={"state": state})
+    assert not any(listed(v) for v in ("inbox", "saved", "dismissed", "all"))
+    assert [a["id"] for a in authed.get("/api/tracker/board").json()["applications"]] == [app["id"]]
+    assert authed.get(f"/api/discovery/jobs/{job_id}").status_code == 200  # tracker reads the text
+
+    authed.patch(url, json={"state": "applying"})  # marked by mistake
+    assert listed("inbox")
+
+
 def test_applying_to_a_dismissed_job_puts_it_on_the_tracker(authed, db_session_factory):
     _, job_id, _ = _setup_job(authed, db_session_factory)
     authed.patch(f"/api/discovery/jobs/{job_id}", json={"status": "dismissed"})
@@ -592,6 +616,18 @@ def test_digest_has_an_applications_section(db, settings):
     events = select(ApplicationEvent).where(ApplicationEvent.application_id == app.id)
     kinds = [e.kind for e in db.scalars(events)]
     assert "reminder" in kinds
+
+
+def test_digest_leaves_out_jobs_applied_to(db, settings):
+    user = make_user(db)
+    pref = db.get(Preference, user.id)
+    job, match = make_job(db, user)
+    match.score = 90
+    app = track(db, user, job, state="applying")
+    assert digest.build(db, user, pref, settings).match_ids == [match.id]
+    states.move(db, app, "applied", pref=pref)
+    db.commit()
+    assert digest.build(db, user, pref, settings).match_ids == []
 
 
 def test_states_only_move_forward_on_their_own():

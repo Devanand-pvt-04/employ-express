@@ -9,6 +9,7 @@ import type {
   AppState,
   Application,
   ApplicationDetail,
+  JobDetail,
   MatchStatus,
   SavedJob,
   TrackerBoard,
@@ -196,6 +197,33 @@ function EventLine({ e, onUndo }: { e: AppEvent; onUndo: (e: AppEvent) => void }
   )
 }
 
+/** The posting's text as the app saved it, read when opened: useful before an interview, when
+ * the posting itself may be gone. */
+function Description({ jobId }: { jobId: number }) {
+  const [text, setText] = useState<string | null>(null)
+  const [error, setError] = useState('')
+
+  function load() {
+    setError('')
+    api<JobDetail>(`/api/discovery/jobs/${jobId}`)
+      .then((j) => setText(j.jd_text))
+      .catch((err) => setError((err as Error).message))
+  }
+
+  return (
+    <details className="drawer-h" onToggle={(e) => e.currentTarget.open && text === null && load()}>
+      <summary>Job description</summary>
+      {error ? (
+        <p className="error small">{error}</p>
+      ) : (
+        <div className="jd">
+          {text === null ? 'Loading…' : text || <span className="muted">No description saved for this job.</span>}
+        </div>
+      )}
+    </details>
+  )
+}
+
 function Panel({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
   const [app, setApp] = useState<ApplicationDetail | null>(null)
   const [notes, setNotes] = useState('')
@@ -353,6 +381,8 @@ function Panel({ id, onClose, onChanged }: { id: number; onClose: () => void; on
                 </button>
               </p>
             )}
+
+            <Description jobId={app.job_id} />
 
             <h3>Interviews</h3>
             {interviews.map((iv, i) => (

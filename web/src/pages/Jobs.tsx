@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ago, api, dismissedText, send } from '../api'
-import type { BulkResult, DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
+import { ago, api, dismissedText, NOT_APPLIED, send, STATE_LABELS } from '../api'
+import type { Application, BulkResult, DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
 import { SkeletonLines } from '../components/Skeleton'
 import { Reasons, ScoreBadge } from '../jobs/parts'
 import { useToast } from '../toast'
@@ -178,7 +178,7 @@ function JobRow({
   onSelect: (job: JobItem, on: boolean) => void
   onFocus: () => void
   onStatus: (job: JobItem, status: MatchStatus) => void
-  onTracked: () => void
+  onTracked: (job: JobItem, app: Application) => void
 }) {
   const [detail, setDetail] = useState<JobDetail | null>(null)
   const [open, setOpen] = useState(false)
@@ -282,7 +282,7 @@ function JobRow({
           url={job.url}
           state={job.application_state}
           applicationId={job.application_id}
-          onChange={onTracked}
+          onChange={(app) => onTracked(job, app)}
         />
         <Link to={`/jobs/${job.id}/tailor`} className="button-link" title="A resume for this job, built from your fact bank">
           Tailor
@@ -484,6 +484,25 @@ export default function JobsPage() {
     else if (job.status === 'dismissed') toast(`Restored ${job.title} to your inbox.`)
   }
 
+  /** Applying keeps the job here; once applied to, it lives on the tracker only. */
+  function tracked(job: JobItem, app: Application) {
+    if (NOT_APPLIED.includes(app.state)) {
+      load()
+      return
+    }
+    setPage((p) => p && { items: p.items.filter((j) => j.id !== job.id), total: p.total - 1 })
+    select(job, false)
+    toast(`${job.title} moved to your tracker as ${STATE_LABELS[app.state]}.`, {
+      action: {
+        label: 'Undo',
+        run: () =>
+          send('PATCH', `/api/tracker/applications/${app.id}`, { state: job.application_state ?? 'applying' })
+            .then(load)
+            .catch((err) => toast((err as Error).message, { kind: 'error' })),
+      },
+    })
+  }
+
   // --- selecting many jobs, and the keyboard ---
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [cursor, setCursor] = useState(-1)
@@ -648,7 +667,12 @@ export default function JobsPage() {
           <AddJob
             aiAvailable={!!status?.ai_available}
             onAdded={(job) => {
-              toast(`Saved ${job.title} at ${job.company}.`)
+              const state = job.application_state
+              toast(
+                state && !NOT_APPLIED.includes(state)
+                  ? `${job.title} at ${job.company} is already in your tracker as ${STATE_LABELS[state]}.`
+                  : `Saved ${job.title} at ${job.company}.`,
+              )
               load()
             }}
           />
@@ -848,7 +872,7 @@ export default function JobsPage() {
                 onSelect={select}
                 onFocus={() => setCursor(i)}
                 onStatus={setJobStatus}
-                onTracked={load}
+                onTracked={tracked}
               />
             ))}
           </ul>
