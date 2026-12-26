@@ -39,6 +39,6 @@ A location that names no city ("India", "Multiple locations") is unknown, not wr
 | 55 | The title reads senior, your band ends below 4 years, and no years are stated |
 | 55 | You have fewer than a third of the required skills (when three or more are listed) |
 | 55 | It's an internship and your band starts at 1 year or more |
-| 75 | Only a snippet is known, as with most LinkedIn, Naukri and Indeed alerts |
+| 75 | Only a snippet is known, as with most LinkedIn, Naukri and Indeed alerts (saving the page with the browser extension lifts it) |
 
 The default digest cutoff is 60, so the first four never reach it.

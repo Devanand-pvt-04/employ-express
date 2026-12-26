@@ -255,7 +255,7 @@ function JobRow({
             </span>
           )}
           {job.partial && (
-            <span className="pill" title="Only the alert's snippet is known; the full description couldn't be read">
+            <span className="pill" title="Only the alert's snippet is known. Open the posting and save it with the browser extension to add the full description">
               Snippet only
             </span>
           )}

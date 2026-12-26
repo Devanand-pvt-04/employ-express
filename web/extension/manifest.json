@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "EmployExpress",
+  "version": "1.0.0",
+  "description": "Save the job page you have open, with its full description, to your EmployExpress.",
+  "minimum_chrome_version": "111",
+  "action": { "default_title": "Save this job to EmployExpress", "default_popup": "popup.html" },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+S" } }
+  },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]
+}

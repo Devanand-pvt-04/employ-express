@@ -324,7 +324,8 @@ class Match(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
-    # watch / alert_email / manual / search (a job-site search) / explore (a board the app found)
+    # watch / alert_email / manual / extension / search (a job-site search) / explore (a board
+    # the app found)
     via: Mapped[str] = mapped_column(String(20))
     score: Mapped[int | None] = mapped_column(Integer, default=None)
     # [{"good": true, "text": "Matches 5 of 6 required skills: ..."}]

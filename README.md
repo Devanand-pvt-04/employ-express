@@ -110,6 +110,7 @@ On the **Jobs** screen and the **Companies** tab of Preferences.
 | DISC-5 | The same job from several places (an alert and the company's board, say) is one job with all its links, matched on company, title and city |
 | DISC-6 | Companies in your alerts that have a readable board are suggested for the watch list |
 | DISC-7 | Add a job by its link, or paste the description (the AI model reads title and company from it) |
+| DISC-11 | Browser extension (Chrome, Edge, Brave): click it on a job page you have open to save the job with its full description. A job already found by an alert gains the description and a new score instead of appearing twice. It reads only the open page, only when clicked, and never browses a site. Download and steps: **Settings › Connections › Browser extension** |
 
 ## Proactive discovery
 
@@ -207,7 +208,7 @@ Web UI (Node 22):
 cd web
 npm install
 npm run dev        # http://localhost:5173, proxies /api to :8000
-npm run lint && npm run build
+npm run lint && npm test && npm run build
 ```
 
 After changing `backend/app/models.py`, create a migration:
@@ -251,6 +252,7 @@ web/
   src/discovery/      the Companies tab (watch list and suggestions)
   src/profile/        fact bank, import and prompt pack pieces of the Profile screen
   src/components/     TagInput, ConnectionCard
+  extension/          the browser extension; the build zips it to /employexpress-extension.zip
   functions/api/      Cloudflare Pages Function that forwards /api to Cloud Run
 deploy/               cloudrun-deploy.sh, run from Google Cloud Shell
 docs/deploy-serverless.md  step-by-step cloud deploy

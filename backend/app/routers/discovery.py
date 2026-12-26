@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import llm
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.discovery import alerts, ats, explore, jd
+from app.discovery import alerts, ats, capture, explore, jd
 from app.discovery import run as discovery
 from app.discovery.http import Robots, make_client
 from app.discovery.store import (
@@ -44,6 +44,7 @@ from app.schemas import (
     AdapterHealth,
     BulkStatusIn,
     BulkStatusOut,
+    CapturedJob,
     CompanyOut,
     DiscoveryStatus,
     ExploreHealth,
@@ -51,6 +52,7 @@ from app.schemas import (
     JobDetail,
     JobOut,
     JobPage,
+    JobPageIn,
     JobSourceOut,
     JobStatusIn,
     ManualJobIn,
@@ -656,8 +658,33 @@ def add_job(
     )
 
 
+@router.post("/jobs/page", response_model=CapturedJob)
+def save_job_page(
+    body: JobPageIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Save the job page the user has open, sent by the browser extension (DISC-11)."""
+    got = capture.save_page(
+        db, user.id, body.url, body.title, body.company, body.location, body.jd_text
+    )
+    job, company = got.job, got.company
+    match, _ = ensure_match(db, user.id, job.id, "extension", status="saved")
+    match.status = "saved"
+    db.commit()
+    _read_and_score(db, user, settings, job, company)
+    srcs = _sources(db, [job.id], user).get(job.id, [])
+    app = _applications(db, user, [job.id]).get(job.id)
+    return CapturedJob(
+        **_job_out(job, company, match, srcs, app),
+        created=got.created,
+        description_added=got.description_added,
+    )
+
+
 def _read_and_score(db: Session, user: User, settings: Settings, job: Job, company: Company):
-    """A job added by hand is read by the AI and scored right away (one AI call)."""
+    """A job the user added is read by the AI and scored right away (one AI call)."""
     conf = llm.config_for(db, user, settings) if parse.needs_parse(job) else None
     if conf:
         try:
