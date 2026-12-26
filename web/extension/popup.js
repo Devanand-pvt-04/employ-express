@@ -128,7 +128,10 @@ function showSaved(job) {
       return li
     }),
   )
-  $('open').href = `${app}/jobs?open=${job.id}`
+  // A job already applied to lives on the tracker.
+  const applied = job.application_state && !['saved', 'applying'].includes(job.application_state)
+  if (applied && !job.description_added) $('saved-text').textContent = `${name} is on your tracker: you've applied to it.`
+  $('open').href = applied ? `${app}/tracker?app=${job.application_id}` : `${app}/jobs?open=${job.id}`
   show('saved')
   $('open').focus()
 }
