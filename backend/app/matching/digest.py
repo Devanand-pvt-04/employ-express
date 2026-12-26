@@ -18,6 +18,7 @@ from app.config import Settings
 from app.discovery.store import now_utc
 from app.models import Company, Job, Match, MatchState, Preference, User
 from app.tracking import run as tracking
+from app.tracking import states
 
 MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site"}
 
@@ -74,6 +75,7 @@ def _pick(db: Session, user_id: int, pref: Preference):
             Match.score >= pref.score_threshold,
             Match.digested_at.is_(None),
             Job.closed_at.is_(None),
+            ~states.applied_to(user_id),
         )
     )
     rows = db.execute(

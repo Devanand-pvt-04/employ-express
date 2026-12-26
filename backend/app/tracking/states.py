@@ -6,7 +6,7 @@ from sqlalchemy import and_, exists, not_
 from sqlalchemy.orm import Session
 
 from app.discovery.store import now_utc
-from app.models import Application, ApplicationEvent, Document, Match, Preference
+from app.models import Application, ApplicationEvent, Document, Job, Match, Preference
 
 LABELS = {
     "saved": "Saved",
@@ -49,6 +49,16 @@ def on_tracker():
         Match.status == "dismissed",
     )
     return not_(and_(Application.state.in_(NOT_APPLIED), dismissed))
+
+
+def applied_to(user_id: int):
+    """SQL condition for the jobs this user has applied to (or got further with). They live on the
+    tracker only, so the Jobs page leaves them out."""
+    return exists().where(
+        Application.user_id == user_id,
+        Application.job_id == Job.id,
+        Application.state.not_in(NOT_APPLIED),
+    )
 
 
 def advances(current: str, new: str) -> bool:

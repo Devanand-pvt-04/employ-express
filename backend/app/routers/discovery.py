@@ -61,6 +61,7 @@ from app.schemas import (
     WatchResult,
 )
 from app.security import current_user
+from app.tracking import states
 
 router = APIRouter(prefix="/api/discovery", tags=["discovery"])
 
@@ -437,11 +438,12 @@ def list_jobs(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    """Jobs still to decide on or apply to. Once applied to, a job is on the tracker instead."""
     stmt = (
         select(Job, Company, Match)
         .join(Match, Match.job_id == Job.id)
         .join(Company, Company.id == Job.company_id)
-        .where(Match.user_id == user.id)
+        .where(Match.user_id == user.id, ~states.applied_to(user.id))
     )
     if view == "inbox":
         stmt = stmt.where(Match.status.in_(("new", "shown", "saved")))
@@ -645,8 +647,10 @@ def add_job(
     db.commit()
     job = result.job
     _read_and_score(db, user, settings, job, company)
+    srcs = _sources(db, [job.id], user)
+    apps = _applications(db, user, [job.id])
     return JobDetail(
-        **_job_out(job, company, match, _sources(db, [job.id], user).get(job.id, [])),
+        **_job_out(job, company, match, srcs.get(job.id, []), apps.get(job.id)),
         jd_text=job.jd_text,
         parsed=_parsed(job),
     )
