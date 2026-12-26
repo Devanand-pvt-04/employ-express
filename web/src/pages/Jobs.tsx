@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ago, api, dismissedText, NOT_APPLIED, send, STATE_LABELS } from '../api'
 import type { Application, BulkResult, DiscoveryStatus, JobDetail, JobItem, JobPage, MatchStatus, ParsedJD } from '../api'
 import { SkeletonLines } from '../components/Skeleton'
-import { Reasons, ScoreBadge } from '../jobs/parts'
+import { Reasons, ScoreBadge, ScorePills } from '../jobs/parts'
 import { useToast } from '../toast'
 import ApplyButton from '../tracker/ApplyButton'
 
@@ -65,6 +65,12 @@ function Parsed({ p }: { p: ParsedJD }) {
     : ''
   return (
     <dl className="parsed small">
+      {!!p.core_skills?.length && (
+        <>
+          <dt>Core skills</dt>
+          <dd>{p.core_skills.join(', ')}</dd>
+        </>
+      )}
       {p.required_skills.length > 0 && (
         <>
           <dt>Required</dt>
@@ -254,18 +260,9 @@ function JobRow({
               Found by exploring
             </span>
           )}
-          {job.partial && (
-            <span className="pill" title="Only the alert's snippet is known. Open the posting and save it with the browser extension to add the full description">
-              Snippet only
-            </span>
-          )}
+          <ScorePills job={job} />
           {job.changed_at && <span className="pill">Updated {ago(job.changed_at)}</span>}
           {job.closed_at && <span className="pill pill-bad">Closed {ago(job.closed_at)}</span>}
-          {job.score !== null && job.score_source === 'keywords' && !job.partial && (
-            <span className="pill" title="The AI reads the most promising descriptions a few at a time; this one is scored on keywords for now">
-              Keyword score
-            </span>
-          )}
         </div>
         <Reasons reasons={open ? job.reasons : job.reasons.filter((r) => r.kind !== 'place')} limit={open ? undefined : 3} />
         {error && <p className="error small">{error}</p>}

@@ -10,15 +10,21 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import coach, notify
 from app.config import Settings
 from app.discovery.store import now_utc
+from app.matching.score import NOT_CHECKED
 from app.models import Company, Job, Match, MatchState, Preference, User
 from app.tracking import run as tracking
 from app.tracking import states
+
+# Jobs whose requirements aren't known go in a small group of their own, not among the matches.
+NOT_CHECKED_MAX = 5
+# How long the AI gets to read a full description before the job is listed there instead.
+READ_WITHIN = timedelta(days=2)
 
 MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site"}
 
@@ -30,6 +36,7 @@ class Digest:
     html: str
     telegram: str
     match_ids: list[int] = field(default_factory=list)
+    unchecked_ids: list[int] = field(default_factory=list)  # the "Not checked" group
     more: int = 0
     coach_note: str = ""  # a reminder to re-upload the LinkedIn profile (COACH-6)
     # Status changes, replies, follow-ups and interviews from the tracker (Milestone 6).
@@ -63,8 +70,8 @@ def due(user: User, pref: Preference, state: MatchState | None, settings: Settin
     return day
 
 
-def _pick(db: Session, user_id: int, pref: Preference):
-    base = (
+def _open(user_id: int):
+    return (
         select(Match, Job, Company)
         .join(Job, Job.id == Match.job_id)
         .join(Company, Company.id == Job.company_id)
@@ -72,17 +79,42 @@ def _pick(db: Session, user_id: int, pref: Preference):
             Match.user_id == user_id,
             Match.status.in_(("new", "shown")),
             Match.filtered.is_(False),
-            Match.score >= pref.score_threshold,
             Match.digested_at.is_(None),
             Job.closed_at.is_(None),
             ~states.applied_to(user_id),
         )
     )
+
+
+def _pick(db: Session, user_id: int, pref: Preference):
+    base = _open(user_id).where(Match.checked, Match.score >= pref.score_threshold)
     rows = db.execute(
-        base.order_by(Match.score.desc(), Job.first_seen.desc()).limit(pref.digest_size)
+        base.order_by(Match.score.desc(), Match.bonus.desc(), Job.first_seen.desc()).limit(
+            pref.digest_size
+        )
     ).all()
     total = db.scalar(select(func.count()).select_from(base.subquery()))
     return rows, max(total - len(rows), 0)
+
+
+def _pick_unchecked(db: Session, user_id: int):
+    """The newest jobs with an exact title (only those reach NOT_CHECKED) that can't be checked:
+    a snippet, no requirements stated, or a description the AI didn't get to in time."""
+    return db.execute(
+        _open(user_id)
+        .where(
+            Match.checked.is_(False),
+            Match.unchecked_sent_at.is_(None),
+            Match.score >= NOT_CHECKED,
+            or_(
+                Job.partial,
+                Match.score_source == "ai",
+                Match.created_at < now_utc() - READ_WITHIN,
+            ),
+        )
+        .order_by(Match.bonus.desc(), Job.first_seen.desc())
+        .limit(NOT_CHECKED_MAX)
+    ).all()
 
 
 def _reasons(match: Match) -> list[tuple[bool, str]]:
@@ -102,6 +134,7 @@ def _where(job: Job) -> str:
 
 def build(db: Session, user: User, pref: Preference, settings: Settings) -> Digest:
     rows, more = _pick(db, user.id, pref)
+    unchecked = _pick_unchecked(db, user.id)
     app = settings.app_url.rstrip("/")
     inbox = f"{app}/jobs" if app else ""
     tz = tz_for(user, settings)
@@ -121,6 +154,8 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         subject = f"EmployExpress: no new matches ({today})"
         if apps is not None and not apps.empty:
             subject = f"EmployExpress: application updates ({today})"
+        elif unchecked:
+            subject = f"EmployExpress: {len(unchecked)} to check yourself ({today})"
         heading = (
             f"No new matches scoring {pref.score_threshold}+ today. "
             f"{found} new {'job was' if found == 1 else 'jobs were'} found in the last day."
@@ -167,6 +202,9 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
     if tail:
         text.append(tail)
         tg.append(html.escape(tail))
+    un_text, un_tg, un_html = _render_unchecked(unchecked)
+    text += un_text
+    tg += un_tg
     if inbox:
         text.append(f"Open your inbox: {inbox}")
         tg.append(f'<a href="{html.escape(inbox)}">Open your inbox</a>')
@@ -195,6 +233,7 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         f"<h2 style='font-size:18px;margin:0 0 8px'>{html.escape(heading)}</h2>"
         f"<table style='border-collapse:collapse'>{''.join(rows_html)}</table>"
         + (f"<p style='color:#555'>{html.escape(tail)}</p>" if tail else "")
+        + un_html
         + (f"<p><a href='{html.escape(inbox)}'>Open your inbox</a></p>" if inbox else "")
         + apps_html
         + coach_html
@@ -207,10 +246,37 @@ def build(db: Session, user: User, pref: Preference, settings: Settings) -> Dige
         html=body,
         telegram="\n\n".join(tg),
         match_ids=[m.id for m, _, _ in rows],
+        unchecked_ids=[m.id for m, _, _ in unchecked],
         more=more,
         coach_note=note,
         applications=apps,
     )
+
+
+def _render_unchecked(rows) -> tuple[list[str], list[str], str]:
+    """The "Not checked" group as (text lines, Telegram parts, HTML)."""
+    if not rows:
+        return [], [], ""
+    title = "Not checked"
+    why = "The title fits, but what these jobs require isn't known. Open them to see."
+    text, tg, items = [title, why], [f"<b>{title}</b>\n{why}"], []
+    for _, job, company in rows:
+        where = _where(job)
+        text.append(f"  {job.title} at {company.name}{' · ' + where if where else ''}")
+        if job.url:
+            text.append(f"    {job.url}")
+        name = html.escape(job.title)
+        link = f'<a href="{html.escape(job.url)}">{name}</a>' if job.url else name
+        line = f"{link} at {html.escape(company.name)}"
+        line += f" · {html.escape(where)}" if where else ""
+        tg.append(line)
+        items.append(f"<li style='padding:3px 0'>{line}</li>")
+    block = (
+        "<div style='border-top:1px solid #eee;padding-top:10px'>"
+        f"<div style='font-weight:600'>{title}</div><div style='color:#555'>{why}</div>"
+        f"<ul style='padding-left:18px'>{''.join(items)}</ul></div>"
+    )
+    return [*text, ""], tg, block
 
 
 def _tracking(db: Session, user: User, state: MatchState | None, tz) -> "tracking.Section | None":
@@ -261,6 +327,8 @@ def send_for(db: Session, user: User, settings: Settings, day: str) -> dict:
     if ok:
         for match in db.scalars(select(Match).where(Match.id.in_(digest.match_ids))):
             match.digested_at = now
+        for match in db.scalars(select(Match).where(Match.id.in_(digest.unchecked_ids))):
+            match.unchecked_sent_at = now
         if digest.coach_note:
             state.coach_reminded_at = now
         if digest.applications is not None:
@@ -270,7 +338,8 @@ def send_for(db: Session, user: User, settings: Settings, day: str) -> dict:
     state.digest_ok = ok
     state.digest_message = summary(sent)[:500]
     db.commit()
-    return {"ok": ok, "jobs": len(digest.match_ids) if ok else 0, "message": state.digest_message}
+    jobs = len(digest.match_ids) + len(digest.unchecked_ids)
+    return {"ok": ok, "jobs": jobs if ok else 0, "message": state.digest_message}
 
 
 def run_all(db: Session, settings: Settings, now: datetime | None = None) -> dict:

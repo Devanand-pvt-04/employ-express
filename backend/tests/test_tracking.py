@@ -622,7 +622,7 @@ def test_digest_leaves_out_jobs_applied_to(db, settings):
     user = make_user(db)
     pref = db.get(Preference, user.id)
     job, match = make_job(db, user)
-    match.score = 90
+    match.score, match.checked = 90, True
     app = track(db, user, job, state="applying")
     assert digest.build(db, user, pref, settings).match_ids == [match.id]
     states.move(db, app, "applied", pref=pref)

@@ -57,6 +57,7 @@ def jd_skills(db: Session, user: User, pref: Preference | None, now: datetime | 
             base.where(
                 Match.status.in_(("new", "shown")),
                 Match.filtered.is_(False),
+                Match.checked,
                 Match.score >= threshold,
             )
             .order_by(Match.score.desc())

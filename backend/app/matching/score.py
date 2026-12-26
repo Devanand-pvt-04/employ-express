@@ -6,13 +6,16 @@ be explained. The AI only reads the description (parse.py); when it hasn't, the 
 runs on keywords found in the text. Company size and brand are never looked at (MATCH-4).
 
 The rules, the same for every source:
-1. Each criterion earns a share of its weight. What the posting doesn't say earns a neutral
-   share (UNKNOWN): never full marks, never zero.
-2. Criteria that can't apply (you set no experience band, no pay is shown) are left out and the
-   rest scaled to 100, so scores compare across jobs and a perfect job reaches 100.
-3. A failed core check caps the score, however well the rest adds up: a title outside the target
-   roles, a senior job for an early-career user, or most required skills missing.
-4. A job known only from a snippet can't score as high as one whose description was read.
+1. The essentials multiply: role x experience x skills. A strong title can't make up for a
+   missing core skill, as it could if they were added.
+2. Skills are led by the job's core skills, the few it is really about. The rest of the
+   required ones count less.
+3. A failed core check also limits the score: most core skills missing, a senior job for an
+   early-career user, a job only students can take.
+4. A job whose requirements aren't known (a snippet, a description the AI hasn't read or that
+   states none) is "not checked": it can't pass NOT_CHECKED, and is listed separately.
+5. What only decides between equal jobs (nice-to-have skills, include keywords, pay) goes in
+   `bonus`, never in the score. Place and work mode only rule jobs out.
 """
 
 import json
@@ -23,21 +26,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.discovery.text import content_hash, normalize_company
-from app.matching import places, titles
+from app.matching import parse, places, titles
 from app.matching import skills as sk
 from app.models import Company, Fact, Job, Preference
 
-W_TITLE, W_SKILLS, W_EXP, W_PLACE, W_KEYWORDS, W_PAY = 25, 40, 15, 10, 10, 10
-UNKNOWN = 0.6
-ENOUGH_SKILLS = 0.8  # knowing this share of the skills asked for earns full marks
-# The most a job can score when a core check fails. Off target, it also stays below what the AI
-# reads (run.PREFILTER_MIN), so the free quota goes to jobs that could fit.
-OFF_TARGET_CAP = 30
-# Senior for an early-career user, or most required skills missing: under the default threshold.
-WEAK_CAP = 55
-SNIPPET_CAP = 75
+CORE_SHARE = 0.7  # of the skills part; the other required skills make up the rest
+SKILLS_POWER = 0.75  # softens the skills part: few people know everything a posting lists
+EXP_UNSTATED, EXP_NEAR = 0.8, 0.6
+ENOUGH_SKILLS = 0.8  # on keywords, knowing this share of the technologies named is enough
+# The most a job can score when a core check fails.
+STUDENTS_CAP = 20
+CORE_CAP = 35  # fewer than half of the core skills known
+SENIOR_CAP = 45
+NOT_CHECKED = 50
 EARLY_CAREER_YEARS = 4  # a band ending below this is early career: senior titles are out of reach
-_ORDER = ["title", "skills", "experience", "keywords", "pay", "place", "snippet"]
+_ORDER = ["unchecked", "title", "skills", "experience", "keywords", "pay", "place"]
 
 _N = r"(\d{1,2}(?:\.\d)?)\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*(\d{1,2})\s*\+?\s*)?(?:years?|yrs?)"
 _YEARS = [
@@ -92,7 +95,7 @@ class Profile:
             "cos": sorted(self.excluded_companies),
             "country": self.country,
             "pay": [self.expected_pay, self.currency],
-            "v": 3,  # bump when the scoring changes, so every job is scored again
+            "v": 4,  # bump when the scoring changes, so every job is scored again
         }
         return content_hash(json.dumps(data, sort_keys=True))
 
@@ -146,6 +149,8 @@ class Result:
     reasons: list[dict]
     filtered: bool
     source: str  # ai / keywords
+    checked: bool = False  # the job's requirements are known, so the score can be relied on
+    bonus: int = 0  # 0 to 100, orders jobs with the same score
 
 
 def _span(m: re.Match) -> tuple[float | None, float | None] | None:
@@ -200,26 +205,30 @@ def _kw_hit(word: str, text: str) -> bool:
 
 @dataclass
 class _Sheet:
-    """The criteria that apply to one job, the reasons and the caps."""
+    """One job's essentials (each 0 to 1), the reasons and the limits."""
 
-    points: float = 0
-    weight: float = 0
+    role: float = 1.0
+    experience: float = 1.0
+    skills: float = 1.0
+    checked: bool = False
     cap: int = 100
+    extras: list[float] = field(default_factory=list)  # each 0 to 1
     good: list[tuple[str, str]] = field(default_factory=list)  # (kind, text)
     bad: list[tuple[str, str]] = field(default_factory=list)
     filters: list[str] = field(default_factory=list)
-
-    def add(self, weight: float, share: float) -> None:
-        self.weight += weight
-        self.points += weight * share
 
     def limit(self, cap: int) -> None:
         self.cap = min(self.cap, cap)
 
     @property
     def score(self) -> int:
-        full = round(100 * self.points / self.weight) if self.weight else 0
-        return max(0, min(self.cap, full))
+        top = 100 if self.checked else NOT_CHECKED
+        full = top * self.role * self.experience * self.skills**SKILLS_POWER
+        return max(0, min(self.cap, round(full)))
+
+    @property
+    def bonus(self) -> int:
+        return round(100 * sum(self.extras) / len(self.extras)) if self.extras else 0
 
 
 def _place(s: _Sheet, p: Profile, job: Job, parsed: dict) -> None:
@@ -227,7 +236,6 @@ def _place(s: _Sheet, p: Profile, job: Job, parsed: dict) -> None:
     location = job.location or parsed.get("location") or ""
     text = places.place(location)
     remote = mode == "remote" or (not mode and (text in places.REMOTE_WORDS or "remote" in text))
-    share = UNKNOWN
     if p.work_modes and mode and mode not in p.work_modes:
         shown = {"onsite": "on-site"}.get(mode, mode)
         s.filters.append(f"It's {shown}; you want {', '.join(p.work_modes)}")
@@ -240,18 +248,15 @@ def _place(s: _Sheet, p: Profile, job: Job, parsed: dict) -> None:
         elif reach is None:
             s.bad.append(("place", f"Remote; check it's open to your country ({location})"))
         else:
-            share = 1.0
             s.good.append(("place", "Remote"))
     elif not p.places:
         return  # nothing to compare with
     elif not text or places.is_vague(location, p.country) and not places.wanted(p.places, location):
         pass  # which city isn't said
     elif places.wanted(p.places, location):
-        share = 1.0
         s.good.append(("place", f"In {location}"))
     else:
         s.filters.append(f"Location {location} isn't one of your locations")
-    s.add(W_PLACE, share)
 
 
 def _experience(s: _Sheet, p: Profile, job: Job, parsed: dict) -> None:
@@ -265,7 +270,7 @@ def _experience(s: _Sheet, p: Profile, job: Job, parsed: dict) -> None:
     senior = titles.is_senior(job.title)
     if p.exp_min is None and p.exp_max is None:
         return
-    share = UNKNOWN
+    level = parsed.get("seniority")
     if lo is not None and p.exp_max is not None and lo > p.exp_max + 1:
         s.filters.append(f"Asks for {asked}; your band is {_band(p)}")
     elif hi is not None and p.exp_min is not None and hi < p.exp_min - 1:
@@ -275,88 +280,90 @@ def _experience(s: _Sheet, p: Profile, job: Job, parsed: dict) -> None:
             p.exp_min is None or hi is None or hi >= p.exp_min
         )
         if within:
-            share = 1.0
             s.good.append(("experience", f"Asks for {asked}, within your band"))
         else:
-            share = 1 / 3
+            s.experience = EXP_NEAR
             s.bad.append(
                 ("experience", f"Asks for {asked}, a little outside your band ({_band(p)})")
             )
+    elif early and level == "entry":
+        s.good.append(("experience", "Entry level"))
+    elif s.checked:
+        s.experience = EXP_UNSTATED
     if early and senior:
-        if known:
-            share = min(share, 2 / 3)
-            s.bad.append(("experience", "The title reads senior"))
-        else:
-            share = 0
-            s.limit(WEAK_CAP)
-            s.bad.append(("experience", f"The title reads senior; your band is {_band(p)}"))
-    elif early and not known and parsed.get("seniority") in ("senior", "lead"):
-        share = 0
-        s.limit(WEAK_CAP)
+        s.limit(SENIOR_CAP)
+        s.bad.append(("experience", f"The title reads senior; your band is {_band(p)}"))
+    elif early and level in ("senior", "lead"):
+        s.limit(SENIOR_CAP)
         s.bad.append(("experience", f"The description reads senior; your band is {_band(p)}"))
     elif (p.exp_min or 0) >= 1 and not known and titles.is_intern(job.title):
-        share = 0
-        s.limit(WEAK_CAP)
+        s.limit(SENIOR_CAP)
         s.bad.append(("experience", f"It's an internship; your band is {_band(p)}"))
-    s.add(W_EXP, share)
 
 
 def _title(s: _Sheet, p: Profile, job: Job) -> None:
     if not p.roles:
-        s.add(W_TITLE, UNKNOWN)
+        s.role = titles.NEAR
         return
-    share, good, why = titles.fit(p.roles, p.skills, job.title)
+    s.role, good, why = titles.fit(p.roles, p.skills, job.title)
     (s.good if good else s.bad).append(("title", why))
-    if share < titles.NEAR:
-        s.limit(OFF_TARGET_CAP)
-    s.add(W_TITLE, share)
 
 
-def _skills(s: _Sheet, p: Profile, job: Job, parsed: dict, text: str) -> None:
-    if not p.skills:
-        s.add(W_SKILLS, UNKNOWN)
-        s.bad.append(("skills", "Add tech stacks in Preferences to score skills"))
-        return
+def _students(s: _Sheet, p: Profile, parsed: dict) -> None:
+    looking = any(titles.is_intern(shown) for shown, _ in p.roles)
+    if parsed.get("students_only") and not looking:
+        s.limit(STUDENTS_CAP)
+        s.bad.append(("experience", "Only open to current students"))
+
+
+def _share(skills: list[str], have: dict[str, str]) -> float:
+    return sum(sk.credit(x, have) for x in skills) / len(skills)
+
+
+def _skills(s: _Sheet, p: Profile, parsed: dict) -> None:
+    """The skills part, from what the AI read. Only here does a job become checked."""
     req = parsed.get("required_skills") or []
-    nice = parsed.get("nice_to_have_skills") or []
-    if req or nice:
-        have = [x for x in req if sk.knows(x, p.skills)]
-        miss = [x for x in req if x not in have]
-        nice_have = [x for x in nice if sk.knows(x, p.skills)]
-        if req:
-            req_share = min(1.0, len(have) / len(req) / ENOUGH_SKILLS)
-            nice_share = len(nice_have) / len(nice) if nice else req_share
-            share = 0.85 * req_share + 0.15 * nice_share
-            if have:
-                shown = f"Has {len(have)} of {len(req)} required skills: {_list(have)}"
-                s.good.append(("skills", shown))
-            if miss:
-                s.bad.append(("skills", f"Missing required: {_list(miss, 4)}"))
-            if len(req) >= 3 and len(have) < len(req) / 3:
-                s.limit(WEAK_CAP)
-        else:
-            share = 0.5 + 0.5 * len(nice_have) / len(nice)
-        if nice_have:
-            s.good.append(("skills", f"Nice to have that you know: {_list(nice_have, 4)}"))
-        s.add(W_SKILLS, share)
+    if not req:
+        s.bad.append(("unchecked", "Not checked: the description doesn't say what it requires"))
         return
-    # Not read by the AI yet: compare with every technology the text names.
+    s.checked = True
+    core = parsed.get("core_skills") or []
+    other = [x for x in req if x not in core]
+    if core and other:
+        s.skills = CORE_SHARE * _share(core, p.skills) + (1 - CORE_SHARE) * _share(other, p.skills)
+    else:
+        s.skills = _share(core or other, p.skills)
+    core_miss = [x for x in core if not sk.knows(x, p.skills)]
+    if core and _share(core, p.skills) < 0.5:
+        s.limit(CORE_CAP)
+    have = [x for x in req if sk.knows(x, p.skills)]
+    other_miss = [x for x in other if x not in have]
+    if core_miss:
+        s.bad.append(("skills", f"Missing core: {_list(core_miss, 4)}"))
+    if have:
+        shown = f"Has {len(have)} of {len(req)} required skills: {_list(have)}"
+        s.good.append(("skills", shown))
+    if other_miss:
+        s.bad.append(("skills", f"Missing required: {_list(other_miss, 4)}"))
+
+
+def _keywords(s: _Sheet, p: Profile, job: Job, text: str) -> None:
+    """The skills part when the AI hasn't read the job: from the technologies the text names.
+    It only decides what is read first; the job stays not checked."""
     found = sk.find_in_text(p.skills, text)
     if found:
         s.good.append(("skills", f"Mentions your skills: {_list(found)}"))
     if job.partial:
         # A line or two seldom lists the skills, so the ones it leaves out aren't missing.
-        s.add(W_SKILLS, min(1.0, UNKNOWN + 0.1 * len(found)))
+        s.bad.append(("unchecked", "Not checked: only a short snippet is known"))
         return
+    s.bad.append(("unchecked", "Not checked: the AI hasn't read the description yet"))
     named = sk.find_in_text({c: c for c in sk.VOCABULARY}, text)
     unknown = [c for c in named if not sk.knows(c, p.skills)]
-    if not found and not unknown:
-        s.add(W_SKILLS, UNKNOWN)
-        s.bad.append(("skills", "The description names no technologies"))
-        return
     known = len(set(named) | {sk.canon(f) for f in found}) - len(unknown)
-    s.add(W_SKILLS, min(1.0, known / (known + len(unknown)) / ENOUGH_SKILLS))
-    if not found:
+    if known + len(unknown):
+        s.skills = min(1.0, known / (known + len(unknown)) / ENOUGH_SKILLS)
+    if unknown and not found:
         s.bad.append(("skills", "Mentions none of your skills"))
 
 
@@ -372,11 +379,27 @@ def _pay(s: _Sheet, p: Profile, parsed: dict) -> None:
         s.good.append(("pay", "Pay reaches what you expect"))
     else:
         s.bad.append(("pay", "Pay tops out below what you expect"))
-    s.add(W_PAY, min(1.0, yearly / p.expected_pay) ** 2)
+    s.extras.append(min(1.0, yearly / p.expected_pay))
+
+
+def _extras(s: _Sheet, p: Profile, parsed: dict, text: str) -> None:
+    if p.include:
+        hits = [k for k in p.include if _kw_hit(k, text)]
+        if hits:
+            s.good.append(("keywords", f"Mentions {_list(hits, 3)}"))
+        s.extras.append(1.0 if hits else 0.0)
+    if nice := parsed.get("nice_to_have_skills") or []:
+        have = [x for x in nice if sk.knows(x, p.skills)]
+        if have:
+            s.good.append(("skills", f"Nice to have that you know: {_list(have, 4)}"))
+        s.extras.append(len(have) / len(nice))
+    _pay(s, p, parsed)
 
 
 def score_job(p: Profile, job: Job, company: Company) -> Result:
     parsed = (job.jd_parsed if not job.partial else None) or {}
+    if parsed.get("v") != parse.VERSION:
+        parsed = {}  # read before core skills were asked for: waits to be read again
     text = f"{job.title}\n{job.jd_text or ''}"
     s = _Sheet()
 
@@ -388,25 +411,27 @@ def score_job(p: Profile, job: Job, company: Company) -> Result:
             s.filters.append(f"Mentions “{word}”, which is on your exclude list")
             break
 
+    if not p.skills:
+        s.bad.append(("unchecked", "Not checked: add tech stacks in Preferences to score skills"))
+    elif parsed:
+        _skills(s, p, parsed)
+    else:
+        _keywords(s, p, job, text)
     _place(s, p, job, parsed)
     _experience(s, p, job, parsed)
     _title(s, p, job)
-    _skills(s, p, job, parsed, text)
-    _pay(s, p, parsed)
-    if p.include:
-        hits = [k for k in p.include if _kw_hit(k, text)]
-        if hits:
-            s.good.append(("keywords", f"Mentions {_list(hits, 3)}"))
-        s.add(W_KEYWORDS, 1.0 if hits else UNKNOWN if job.partial else 0.0)
-    if job.partial:
-        s.limit(SNIPPET_CAP)
-        s.bad.append(
-            ("snippet", "Scored from a short snippet, so the skills it asks for aren't known")
-        )
+    _students(s, p, parsed)
+    _extras(s, p, parsed, text)
 
     reasons = [{"good": False, "text": f, "kind": "filter", "filter": True} for f in s.filters]
     for ok, items in ((True, s.good), (False, s.bad)):
         for kind, t in sorted(items, key=lambda kt: _ORDER.index(kt[0])):
             reasons.append({"good": ok, "text": t, "kind": kind})
-    source = "ai" if parsed else "keywords"
-    return Result(score=s.score, reasons=reasons, filtered=bool(s.filters), source=source)
+    return Result(
+        score=s.score,
+        reasons=reasons,
+        filtered=bool(s.filters),
+        source="ai" if parsed else "keywords",
+        checked=s.checked,
+        bonus=s.bonus,
+    )

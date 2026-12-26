@@ -332,10 +332,21 @@ class Match(Base):
     reasons: Mapped[list] = mapped_column(JSON, default=list)
     # "ai" when scored from the AI's reading of the description, else "keywords".
     score_source: Mapped[str | None] = mapped_column(String(10), default=None)
+    # The job's requirements are known. Otherwise the score is a guess from the title and a few
+    # words, 50 at most, and the job is listed as "Not checked".
+    checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 0 to 100: orders jobs with the same score (nice-to-have skills, include keywords, pay).
+    bonus: Mapped[int] = mapped_column(Integer, default=0)
+    # The score under the rules before December 2026, to compare the two on real jobs.
+    previous_score: Mapped[int | None] = mapped_column(Integer, default=None)
     # A hard filter from preferences ruled it out (MATCH-3); reasons say which.
     filtered: Mapped[bool] = mapped_column(Boolean, default=False)
     scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     digested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # When a digest listed it as "Not checked". It can still be sent as a match once it's read.
+    unchecked_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
     # When the instant Telegram message about it went out (NOT-5).
     alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     status: Mapped[str] = mapped_column(String(12), default="new")

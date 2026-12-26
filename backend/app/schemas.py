@@ -477,6 +477,8 @@ class JobOut(BaseModel):
     sources: list[JobSourceOut]
     score: int | None = None
     score_source: str | None = None  # ai / keywords
+    checked: bool = False  # the job's requirements are known
+    previous_score: int | None = None  # under the rules before December 2026
     filtered: bool = False
     reasons: list[dict] = Field(default_factory=list)
     # The job's application in the tracker, if any (Milestone 6).

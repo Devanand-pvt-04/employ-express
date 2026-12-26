@@ -89,7 +89,8 @@ def test_alert_job_gains_its_description(authed, db_session_factory):
     out = r.json()
     assert out["id"] == job_id and out["description_added"] and not out["created"]
     assert out["company"] == "Acme Labs" and not out["partial"] and out["status"] == "saved"
-    assert out["score"] > 75  # the snippet-only cap no longer applies
+    # Not a snippet any more, but unread until the AI gets to it.
+    assert out["score_source"] == "keywords" and not out["checked"]
     with db_session_factory() as db:
         assert len(list(db.scalars(select(Job)))) == 1
         assert len(list(db.scalars(select(JobSource)))) == 1

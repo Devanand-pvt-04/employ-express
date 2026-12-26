@@ -270,6 +270,7 @@ a.tab { text-decoration: none; display: inline-flex; align-items: center; border
 .score-high { background: var(--ok-bg); color: var(--ok); }
 .score-mid { background: var(--warn-bg); color: var(--warn); }
 .score-low, .score-none, .score-out { background: var(--chip); color: var(--muted); }
+.score-unchecked { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
 .score-out { font-size: 0.8rem; color: var(--bad); background: var(--bad-bg); }
 .job.ruled-out .job-title { color: var(--muted); }
 .reasons { list-style: none; margin: 0.2rem 0 0; padding: 0; font-size: 0.85rem; }

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from app.discovery.text import clip, content_hash
 from app.models import Job
 
-VERSION = 1
+VERSION = 2  # 2 added core_skills and students_only, which the score needs
 MAX_JD_CHARS = 6000  # about 1,500 tokens: keeps one reading well under Groq's per-minute limit
 MIN_JD_CHARS = 200  # shorter than this (an alert snippet) isn't worth a call
 
@@ -19,13 +19,21 @@ SYSTEM = (
     "You extract facts from a job description for a job seeker's matching tool. Use only what "
     "the text states; use null or an empty value when it doesn't say. Answer with JSON only, "
     "exactly these keys:\n"
-    '{"required_skills": [], "nice_to_have_skills": [], "years_min": null, "years_max": null, '
+    '{"required_skills": [], "core_skills": [], "nice_to_have_skills": [], '
+    '"students_only": false, "years_min": null, "years_max": null, '
     '"location": "", "work_mode": "", "salary": null, "seniority": ""}\n'
     "- Skills: short standard names of languages, frameworks, databases, cloud services, tools "
     'and engineering practices (for example "Python", "PostgreSQL", "AWS", "Docker", '
     '"REST APIs", "System design"). No soft skills, no degrees. At most 15 required and 10 nice '
     "to have. Skills under headings such as 'good to have', 'bonus' or 'preferred' are nice to "
     "have.\n"
+    "- core_skills: the 1 to 4 entries of required_skills the job is really about, copied "
+    "exactly: its main language, framework, platform or specialism, which someone must know to "
+    'do the work (for example "Java" and "Spring Boot", or "SAP ABAP", or "Machine learning"). '
+    "Never supporting skills such as Git, Agile, SQL beside a main language, or general "
+    "programming concepts. Empty when the text names none.\n"
+    "- students_only: true only when applicants must be enrolled in a college or university now, "
+    "or go back to it afterwards. False for jobs open to graduates.\n"
     '- When any one of several will do ("Java, Python or Go"), give them as one entry: '
     '"Java / Python / Go".\n'
     "- years_min / years_max: the years of work experience asked for, as numbers "
@@ -91,6 +99,13 @@ def _salary(value) -> dict | None:
     }
 
 
+def _core(value, required: list[str]) -> list[str]:
+    """The core skills, spelled as in the required ones. One the model left out of the required
+    list is kept: it's required all the same."""
+    spelled = {r.lower(): r for r in required}
+    return [spelled.get(c.lower(), c) for c in _skills(value, 4)]
+
+
 def clean(data: dict) -> dict:
     """The model's answer, with every field checked and trimmed."""
     mode = str(data.get("work_mode") or "").lower().replace("-", "").replace(" ", "")
@@ -101,9 +116,13 @@ def clean(data: dict) -> dict:
     lo, hi = _years(data.get("years_min")), _years(data.get("years_max"))
     if lo is not None and hi is not None and hi < lo:
         lo, hi = hi, lo
+    required = _skills(data.get("required_skills"), 15)
+    core = _core(data.get("core_skills"), required)
     return {
-        "required_skills": _skills(data.get("required_skills"), 15),
+        "required_skills": [c for c in core if c not in required] + required,
+        "core_skills": core,
         "nice_to_have_skills": _skills(data.get("nice_to_have_skills"), 10),
+        "students_only": data.get("students_only") is True,
         "years_min": lo,
         "years_max": hi,
         "location": clip(str(data.get("location") or ""), 200),

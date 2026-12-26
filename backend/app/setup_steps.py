@@ -250,8 +250,9 @@ STEPS += [
         key="browser_extension",
         group="Browser extension",
         title="Save job pages from your browser",
-        why="LinkedIn, Naukri and Indeed alerts leave the description out, so those jobs can't "
-        "score above 75. Open the job, click the extension, and it's saved with its full "
+        why="LinkedIn, Naukri and Indeed alerts leave the description out, so those jobs stay "
+        '"Not checked" and score 50 at most. '
+        "Open the job, click the extension, and it's saved with its full "
         "description. Works in Chrome, Edge and Brave on a computer.",
         how_to=[
             "Download the extension below and unzip it into a folder you'll keep.",

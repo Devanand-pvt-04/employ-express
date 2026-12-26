@@ -106,7 +106,7 @@ On the **Jobs** screen and the **Companies** tab of Preferences.
 | DISC-1 | Company watch list: paste a careers page or job link, or type the name, and the app finds the company's Greenhouse, Lever, Ashby, Workable, SmartRecruiters or Workday board |
 | DISC-2 | Watched boards are read once a day through their public job feeds (hourly run, each company at most daily, slower retries when a board fails). New, changed and closed postings are recorded, and each board's health is shown |
 | DISC-3 | Job alert emails in your job inbox are read over IMAP, read-only (they stay unread): LinkedIn, Naukri, Indeed, Wellfound, Instahyre and Cutshort, plus any email with Greenhouse, Lever, Ashby or Workable job links. Forwarded alerts work too. When a card can't be read, the AI model fills in the title and company; alerts that still can't be read are listed on the Jobs screen |
-| DISC-4 | The full description comes from the ATS feed, or from a public job page's structured data where robots.txt allows. LinkedIn, Naukri and Indeed pages are never fetched; those jobs keep the alert snippet and show "Snippet only" |
+| DISC-4 | The full description comes from the ATS feed, or from a public job page's structured data where robots.txt allows. LinkedIn, Naukri and Indeed pages are never fetched; those jobs keep the alert snippet and show "Not checked" |
 | DISC-5 | The same job from several places (an alert and the company's board, say) is one job with all its links, matched on company, title and city |
 | DISC-6 | Companies in your alerts that have a readable board are suggested for the watch list |
 | DISC-7 | Add a job by its link, or paste the description (the AI model reads title and company from it) |
@@ -131,16 +131,16 @@ On the **Jobs** screen and the **Daily digest** section of Preferences.
 | Spec ID | What you get |
 | --- | --- |
 | MATCH-1 | The AI model reads each full job description once (shared by everyone whose inbox has it) into required and nice-to-have skills, years of experience, location, work mode, pay and seniority. The parsed fields show when you open a job |
-| MATCH-2 | Every job gets a fit score from 0 to 100: title against your target roles (25), skills against your stacks and fact bank (40), experience against your band (15), location and work mode (10), and include keywords and expected pay (10 each, when they apply). The reasons are shown and the inbox sorts best match first. What a posting doesn't say counts as unknown, not wrong, and failed core checks cap the score. [How the score works](docs/scoring.md) |
+| MATCH-2 | Every job gets a fit score from 0 to 100: how well the title fits your target roles, times how well its experience fits your band, times how many of its skills you know, led by the core skills the job is about. The reasons are shown and the inbox sorts best match first. A job whose requirements aren't known is marked **Not checked** and scores 50 at most. [How the score works](docs/scoring.md) |
 | MATCH-3 | Hard filters from Preferences run first: excluded companies, exclude keywords, locations, work modes and experience band. Ruled-out jobs drop to the bottom with the reason (hidden unless you tick **Show ruled out**) and never reach the digest |
 | MATCH-4 | Company size and brand are never looked at |
-| NOT-1 | A daily digest at your time, in your timezone: the top new matches at or above your minimum score, with score and reasons. Each job is sent once. Preview it or send a test from Preferences |
+| NOT-1 | A daily digest at your time, in your timezone: the top new matches at or above your minimum score, with score and reasons. Each job is sent once. Up to 5 jobs with the right title that couldn't be checked are listed separately. Preview it or send a test from Preferences |
 | NOT-2 | Delivered by email from your job Gmail to itself, and by your Telegram bot (phone push through the Telegram app) |
 | NOT-4 | Email and Telegram can each be turned off |
 
 The AI's free daily limit is spent where it counts: a keyword prefilter scores every job first,
 and only the best-scoring jobs that pass the hard filters go to the AI, a few per hourly run.
-Until then a job shows a **Keyword score**. The digest also lists your applications' status
+Until then a job shows as **Not checked**. The digest also lists your applications' status
 changes, replies, follow-ups due, interviews in the next two days and emails waiting for review.
 
 Polling is polite: one request per company per day, a descriptive User-Agent, and no logins

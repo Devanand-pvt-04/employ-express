@@ -37,7 +37,8 @@ _OTHER_JOB = {
 }  # fmt: skip
 _BUILDS_SOFTWARE = {"software", "backend", "frontend", "fullstack", "web", "mobile", "application"}
 
-EXACT, SKILL, NEAR, OTHER = 1.0, 0.7, 0.4, 0.3
+# What each kind of fit is worth in the score. Below NEAR it isn't the user's kind of job.
+EXACT, SKILL, NEAR, OTHER = 1.0, 0.9, 0.7, 0.0
 
 
 def canonical(title: str) -> str:
@@ -68,7 +69,7 @@ def _other_job(title: str) -> set[str]:
 def fit(
     roles: list[tuple[str, set[str]]], skills: dict[str, str], title: str
 ) -> tuple[float, bool, str]:
-    """(share of the title's points, whether that's good news, the reason)."""
+    """(what the title is worth, whether that's good news, the reason)."""
     have, other = words(title), _other_job(title)
     exact = [(shown, role) for shown, role in roles if role <= have]
     for shown, role in exact:
