@@ -244,5 +244,28 @@ STEPS += [
     ),
 ]
 
+STEPS += [
+    # --- Browser extension (DISC-11) ---------------------------------------------------------
+    Step(
+        key="browser_extension",
+        group="Browser extension",
+        title="Save job pages from your browser",
+        why="LinkedIn, Naukri and Indeed alerts leave the description out, so those jobs can't "
+        "score above 75. Open the job, click the extension, and it's saved with its full "
+        "description. Works in Chrome, Edge and Brave on a computer.",
+        how_to=[
+            "Download the extension below and unzip it into a folder you'll keep.",
+            "Open chrome://extensions (edge://extensions in Edge) and turn on Developer mode.",
+            "Press Load unpacked and pick the unzipped folder. Pin EmployExpress from the "
+            "puzzle-piece menu.",
+            "Come back to this page, click the extension and press Connect. It uses your "
+            "sign-in here, so there's no key to copy.",
+            "On any job page, click it (or press Alt+Shift+S), check what it read, and press Save.",
+        ],
+        links=[{"label": "Download the extension", "url": "/employexpress-extension.zip"}],
+        optional=True,
+    ),
+]
+
 STEPS_BY_KEY = {s.key: s for s in STEPS}
 AUTO_STEP_FOR_KIND = {s.auto: s.key for s in STEPS if s.auto}

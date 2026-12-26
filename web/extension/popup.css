@@ -1,0 +1,35 @@
+:root {
+  --surface: #fff; --text: #1c2024; --muted: #5f6b7a; --border: #dde1e6; --accent: #2f5bd3;
+  --accent-text: #fff; --ok: #1d7a46; --bad: #b3261e; --bad-bg: #fbeaea; --warn: #8a5a00; --warn-bg: #fff4d6;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1c2026; --text: #e6e8eb; --muted: #9aa4b1; --border: #3a414b; --accent: #6d8ff0;
+    --accent-text: #0e1116; --ok: #6fcf97; --bad: #f28b82; --bad-bg: #3a1d1b; --warn: #f0c56b; --warn-bg: #3a2f12;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { width: 360px; margin: 0; padding: 14px 16px; background: var(--surface); color: var(--text); font: 14px/1.45 Inter, system-ui, 'Segoe UI', Roboto, sans-serif; }
+header { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+h1 { font-size: 16px; margin: 0 0 4px; }
+p { margin: 0 0 10px; }
+.muted { color: var(--muted); font-weight: 400; }
+label { display: block; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+input, textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-weight: 400; }
+textarea { resize: vertical; font-size: 12.5px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.primary { display: block; width: 100%; padding: 9px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
+.primary:disabled { opacity: 0.6; cursor: default; }
+.note { padding: 8px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 13px; }
+.note.bad { background: var(--bad-bg); color: var(--bad); }
+.note a { color: inherit; }
+.score b { font-size: 26px; }
+ul { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13px; }
+li { padding-left: 18px; position: relative; margin-bottom: 3px; }
+li::before { content: '–'; position: absolute; left: 3px; color: var(--muted); }
+li.good::before { content: '✓'; color: var(--ok); left: 0; }
+footer { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; font-size: 12px; }
+.link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }

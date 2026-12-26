@@ -525,6 +525,23 @@ class ManualJobIn(BaseModel):
         return self
 
 
+class JobPageIn(BaseModel):
+    """A job page read by the browser extension."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    url: str = Field(max_length=2000, pattern=r"^https?://[^/\s]")
+    title: str = Field(min_length=1, max_length=300)
+    company: str = Field(min_length=1, max_length=200)
+    location: str = Field(default="", max_length=300)
+    jd_text: str = Field(default="", max_length=60000)
+
+
+class CapturedJob(JobOut):
+    created: bool  # new to the app, not one it already had from an alert or a board
+    description_added: bool  # a job it had gained its description from this page
+
+
 class AdapterHealth(BaseModel):
     ats: str
     label: str

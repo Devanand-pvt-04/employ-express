@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>EmployExpress</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header><img src="icons/32.png" alt="" width="20" height="20" /><strong>EmployExpress</strong></header>
+
+    <section id="busy"><p class="muted">Reading the page…</p></section>
+
+    <form id="connect" hidden>
+      <h1>Connect to EmployExpress</h1>
+      <p class="muted" id="connect-help">Open EmployExpress in a tab and click this extension there, or type its address.</p>
+      <label>Your EmployExpress address
+        <input id="address" required placeholder="https://your-app.pages.dev" autocomplete="off" spellcheck="false" />
+      </label>
+      <p class="note bad" id="connect-error" role="alert" hidden></p>
+      <button class="primary">Connect</button>
+    </form>
+
+    <section id="message" hidden>
+      <h1 id="message-title"></h1>
+      <p class="muted" id="message-text"></p>
+    </section>
+
+    <form id="job" hidden>
+      <p class="note" id="job-note" hidden></p>
+      <label>Job title <input id="title" required maxlength="300" /></label>
+      <label>Company <input id="company" required maxlength="200" /></label>
+      <label>Location <input id="location" maxlength="300" /></label>
+      <label>Description <span class="muted" id="length"></span>
+        <textarea id="jd" rows="7" maxlength="60000"></textarea>
+      </label>
+      <p class="note bad" id="job-error" role="alert" hidden></p>
+      <button class="primary" id="save">Save job</button>
+    </form>
+
+    <section id="saved" hidden>
+      <h1 id="saved-title"></h1>
+      <p class="muted" id="saved-text"></p>
+      <p class="score" id="score-line"><b id="score"></b> <span class="muted">out of 100</span></p>
+      <ul id="reasons"></ul>
+      <a class="primary" id="open" target="_blank" rel="noreferrer">Open in EmployExpress</a>
+    </section>
+
+    <footer id="footer" hidden>
+      <span class="muted" id="connected"></span>
+      <button class="link" id="change">Change</button>
+    </footer>
+    <script src="read-page.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
