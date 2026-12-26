@@ -9,12 +9,47 @@ export function ScoreBadge({ job }: { job: JobItem }) {
         Out
       </span>
     )
-  const level = job.score >= 70 ? 'high' : job.score >= 45 ? 'mid' : 'low'
-  const how = job.score_source === 'ai' ? 'from the AI’s reading of the description' : 'from keywords in the text'
+  if (!job.checked)
+    return (
+      <span
+        className="score score-unchecked"
+        title={`Not checked: what this job requires isn't known, so ${job.score} is a guess from its title and a few words`}
+      >
+        {job.score}
+      </span>
+    )
+  const level = job.score >= 60 ? 'high' : job.score >= 40 ? 'mid' : 'low'
   return (
-    <span className={`score score-${level}`} title={`Fit score ${job.score} of 100, ${how}`}>
+    <span className={`score score-${level}`} title={`Fit score ${job.score} of 100, from the AI’s reading of the description`}>
       {job.score}
     </span>
+  )
+}
+
+/** Why a job isn't checked yet, and what would change that. */
+function uncheckedHint(job: JobItem): string {
+  if (job.partial)
+    return "Only the alert's snippet is known. Open the posting and save it with the browser extension to add the full description"
+  if (job.score_source === 'ai') return "The description doesn't say which skills it requires"
+  return 'The AI reads the most promising descriptions a few at a time and hasn’t read this one yet'
+}
+
+/** "Not checked", and the score under the old rules, to compare the two. */
+export function ScorePills({ job }: { job: JobItem }) {
+  if (job.score === null || job.filtered) return null
+  return (
+    <>
+      {!job.checked && (
+        <span className="pill" title={uncheckedHint(job)}>
+          Not checked
+        </span>
+      )}
+      {job.previous_score !== null && job.previous_score !== job.score && (
+        <span className="pill" title="The score before the stricter rules of December 2026">
+          Was {job.previous_score}
+        </span>
+      )}
+    </>
   )
 }
 

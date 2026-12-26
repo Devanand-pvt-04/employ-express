@@ -34,6 +34,7 @@ def _strong(db: Session, user_id: int, pref: Preference, now: datetime, limit: i
             Match.user_id == user_id,
             Match.status == "new",
             Match.filtered.is_(False),
+            Match.checked,
             Match.score >= pref.alert_threshold,
             Match.alerted_at.is_(None),
             Match.digested_at.is_(None),
@@ -41,7 +42,7 @@ def _strong(db: Session, user_id: int, pref: Preference, now: datetime, limit: i
             Job.closed_at.is_(None),
             ~applied,
         )
-        .order_by(Match.score.desc(), Job.first_seen.desc())
+        .order_by(Match.score.desc(), Match.bonus.desc(), Job.first_seen.desc())
         .limit(limit)
     ).all()
 

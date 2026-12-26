@@ -113,6 +113,23 @@ def knows(job_skill: str, have: dict[str, str]) -> bool:
     return len(parts) > 1 and any(covers(x, everything) for x in parts)
 
 
+# Close enough that knowing one is a real start on another: worth half.
+_RELATED = [
+    {"javascript", "typescript"}, {"react", "vue", "angular"}, {"django", "flask", "fastapi"},
+    {"mysql", "postgresql", "sql server"}, {"aws", "azure", "google cloud"},
+    {"express", "nest.js"},
+]  # fmt: skip
+
+
+def credit(job_skill: str, have: dict[str, str]) -> float:
+    """How much of a skill a job asks for the user has: all, half for a close relative, none."""
+    if knows(job_skill, have):
+        return 1.0
+    parts = {canon(x) for x in re.split(r"\s*/\s*|\s+or\s+|\s*\|\s*", job_skill or "")}
+    parts.add(canon(job_skill))
+    return 0.5 if any(parts & group and group & have.keys() for group in _RELATED) else 0.0
+
+
 def covers(job_skill: str, have: dict[str, str]) -> bool:
     """Whether the user's skills (canonical name -> display name) cover a skill a job asks
     for: the same skill, or a broader one ("AWS" covers "AWS Lambda")."""

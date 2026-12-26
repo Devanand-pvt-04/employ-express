@@ -249,6 +249,10 @@ export type JobItem = {
   sources: JobSource[]
   score: number | null
   score_source: 'ai' | 'keywords' | null
+  /** The job's requirements are known; otherwise the score is a guess, 50 at most. */
+  checked: boolean
+  /** The score under the rules before December 2026. */
+  previous_score: number | null
   filtered: boolean
   reasons: Reason[]
   application_id: number | null
@@ -259,6 +263,8 @@ export type Reason = { good: boolean; text: string; kind?: string; filter?: bool
 
 export type ParsedJD = {
   required_skills: string[]
+  /** Missing on jobs read before core skills were asked for. */
+  core_skills?: string[]
   nice_to_have_skills: string[]
   years_min: number | null
   years_max: number | null

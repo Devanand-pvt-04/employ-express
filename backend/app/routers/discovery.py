@@ -421,6 +421,7 @@ def _job_out(
         posted_at=job.posted_at, first_seen=job.first_seen, changed_at=job.changed_at,
         closed_at=job.closed_at, status=match.status, via=match.via, sources=sources,
         score=match.score, score_source=match.score_source, filtered=match.filtered,
+        checked=match.checked, previous_score=match.previous_score,
         reasons=list(match.reasons or []),
     )  # fmt: skip
 
@@ -473,7 +474,11 @@ def list_jobs(
     if sort == "score":
         # Ruled-out jobs last, then best score first; jobs not scored yet after scored ones.
         stmt = stmt.order_by(
-            Match.filtered, Match.score.is_(None), Match.score.desc(), Job.first_seen.desc()
+            Match.filtered,
+            Match.score.is_(None),
+            Match.score.desc(),
+            Match.bonus.desc(),
+            Job.first_seen.desc(),
         )
     else:
         stmt = stmt.order_by(Job.first_seen.desc(), Job.id.desc())

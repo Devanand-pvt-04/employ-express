@@ -316,7 +316,7 @@ export default function SearchSettings() {
 
       <Section
         title="Daily digest"
-        hint="Your best new matches, with their scores and reasons, once a day: by email from your job Gmail to itself, and by your Telegram bot."
+        hint="Your best new matches, with their scores and reasons, and up to 5 jobs that couldn't be checked, once a day: by email from your job Gmail to itself, and by your Telegram bot."
       >
         <div className="row">
           <label>
@@ -443,8 +443,8 @@ export default function SearchSettings() {
             />
           </label>
           <p className="muted small">
-            Jobs from LinkedIn, Naukri and Indeed emails score 75 at most, because those emails leave out the
-            description. Set 75 or lower to be alerted about them too.
+            Jobs from LinkedIn, Naukri and Indeed emails aren't alerted about, because those emails leave out the
+            description. The ones whose title fits are listed as "Not checked" in the daily digest.
           </p>
         </fieldset>
         <DigestPanel dirty={dirty} />

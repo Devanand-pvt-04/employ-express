@@ -2,7 +2,9 @@
 
 from datetime import timedelta
 
+from app import llm
 from app.discovery.store import now_utc
+from app.matching import parse
 
 JD = "Backend engineer, 0-2 years. Python, FastAPI, PostgreSQL, Docker. Build payment APIs. "
 
@@ -44,7 +46,14 @@ def test_home_empty(authed):
     assert d["inbox"]["configured"] is False
 
 
-def test_home_top_matches_and_tracking(authed):
+def test_home_top_matches_and_tracking(authed, monkeypatch):
+    def read(job, company, ask):
+        skills = ["SQL", "Tableau"] if "SQL" in job.jd_text else ["Python", "FastAPI"]
+        data = {"required_skills": skills, "core_skills": skills}
+        job.jd_parsed = {"v": parse.VERSION, "hash": parse.text_hash(job), **parse.clean(data)}
+
+    monkeypatch.setattr(llm, "config_for", lambda *a: llm.LLMConfig("https://x/v1", "m", "k"))
+    monkeypatch.setattr(parse, "parse_job", read)
     setup_prefs(authed)
     a = add(authed, "Backend Engineer", "Acme")
     add(authed, "SDE 1", "Beta")

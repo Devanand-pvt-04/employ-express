@@ -70,7 +70,9 @@ def make_job(db, user, title="Backend Engineer", company="Acme Labs", location="
 
 PARSED = {
     "required_skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "AWS"],
+    "core_skills": ["Python", "FastAPI"],
     "nice_to_have_skills": ["Kafka"],
+    "students_only": False,
     "years_min": 0,
     "years_max": 2,
     "location": "Bengaluru",
@@ -78,6 +80,7 @@ PARSED = {
     "salary": {"min": 1200000, "max": 1800000, "currency": "inr", "period": "year"},
     "seniority": "entry",
 }
+READ = {"v": parse.VERSION, "hash": "x", **PARSED}
 
 
 # --- skills and text --------------------------------------------------------------------
@@ -118,6 +121,7 @@ def test_parse_cleans_the_answer_and_is_cached(db):
             "years_max": 3,
             "work_mode": "On-site",
             "required_skills": ["Python", "python", "", "x" * 100],
+            "core_skills": ["python"],
             "seniority": "guru",
         }
 
@@ -150,7 +154,7 @@ def _score(db, user, job):
 
 def test_good_match_scores_high_with_reasons(db):
     user = make_user(db)
-    job, _ = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    job, _ = make_job(db, user, jd_parsed=READ)
     r = _score(db, user, job)
     assert r.source == "ai" and not r.filtered
     texts = [x["text"] for x in r.reasons]
@@ -167,7 +171,7 @@ def test_fact_bank_skills_count(db):
         Fact(user_id=user.id, kind="skill", title="Cloud", tags=["Docker", "Amazon Web Services"])
     )
     db.commit()
-    job, _ = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    job, _ = make_job(db, user, jd_parsed=READ)
     r = _score(db, user, job)
     assert any(t["text"].startswith("Has 5 of 5 required") for t in r.reasons)
 
@@ -211,8 +215,8 @@ def test_country_location_accepts_its_cities(db):
 
 def test_senior_title_is_marked_down_for_an_early_career_band(db):
     user = make_user(db)
-    job, _ = make_job(db, user, title="Senior Backend Engineer", jd=JD.replace("0-2 years ", ""))
-    plain, _ = make_job(db, user, jd=JD.replace("0-2 years ", ""), location="Bangalore")
+    job, _ = make_job(db, user, title="Senior Backend Engineer", jd_parsed=READ)
+    plain, _ = make_job(db, user, location="Bangalore", jd_parsed=READ)
     senior = _score(db, user, job)
     assert any("reads senior" in x["text"] for x in senior.reasons)
     assert senior.score < _score(db, user, plain).score
@@ -310,14 +314,13 @@ def test_digest_due_after_its_time_once_per_day(db, settings):
 def test_digest_lists_top_matches_above_threshold(db, settings):
     settings.app_url = "https://ee.pages.dev/"
     user = make_user(db, digest_size=1)
-    a, ma = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
-    b, mb = make_job(db, user, location="Bangalore")
+    a, ma = make_job(db, user, jd_parsed=READ)
+    b, mb = make_job(db, user, location="Bangalore", jd_parsed=READ)
     c, mc = make_job(db, user, title="Sales Manager", jd="Sell. " * 50)
     matching.score_user(db, user.id)
     assert ma.score >= 60 and mc.score < 60
     d = digest.build(db, user, db.get(Preference, user.id), settings)
-    top = max((ma, mb), key=lambda m: m.score)
-    assert d.match_ids == [top.id] and d.more == 1
+    assert len(d.match_ids) == 1 and d.match_ids[0] in (ma.id, mb.id) and d.more == 1
     assert "1 new match scoring 60+" in d.text
     assert "https://ee.pages.dev/jobs" in d.text and "Sales Manager" not in d.text
     assert "<b>" in d.telegram and "<a href=" in d.html
@@ -335,7 +338,7 @@ def _channels(db, user, settings):
 def test_run_all_sends_once_and_marks_jobs(db, settings, monkeypatch):
     user = make_user(db)
     _channels(db, user, settings)
-    _, match = make_job(db, user, jd_parsed={"v": 1, "hash": "x", **PARSED})
+    _, match = make_job(db, user, jd_parsed=READ)
     matching.score_user(db, user.id)
     sent = []
 
@@ -422,7 +425,7 @@ def test_jobs_api_returns_scores_sorted(authed, db_session_factory, monkeypatch)
         make_job(db, user, location="Bangalore")
         make_job(db, user, location="Pune", work_mode="onsite")
         make_job(db, user, location="Remote", work_mode="remote",
-                 jd_parsed={"v": 1, "hash": "x", **PARSED})  # fmt: skip
+                 jd_parsed=READ)  # fmt: skip
         matching.score_user(db, user.id)
     items = authed.get("/api/discovery/jobs").json()["items"]
     scores = [i["score"] for i in items if not i["filtered"]]
@@ -452,7 +455,7 @@ def test_saving_preferences_rescores(authed, db_session_factory):
 def test_status_preview_and_test_send(authed, db_session_factory, settings, monkeypatch):
     authed.put("/api/preferences", json={"stacks": ["Python"], "score_threshold": 10})
     with db_session_factory() as db:
-        make_job(db, _me(db))
+        make_job(db, _me(db), jd_parsed=READ)
         matching.score_user(db, _me(db).id)
     s = authed.get("/api/matching/status").json()
     assert s["scored"] == 1 and s["above_threshold"] == 1
@@ -482,7 +485,7 @@ def test_tick_runs_discovery_matching_and_digests(db_session_factory, monkeypatc
     monkeypatch.setattr(discovery, "tick", lambda: {"status": "ok", "errors": []})
     with db_session_factory() as db:
         user = make_user(db, notify_telegram=False)
-        make_job(db, user)
+        make_job(db, user, jd_parsed=READ)
     monkeypatch.setattr(notify, "send_email", lambda *a, **k: notify.Sent("email", True, "Emailed"))
     out = tick.tick()
     assert out["scored"] == 1 and out["digests"] == {str(user.id): "1 jobs"}
@@ -501,8 +504,8 @@ def test_now_utc_is_aware():
 @pytest.mark.parametrize(
     "site, title", [("naukri", "Python Developer"), ("indeed", "Software Engineer")]
 )
-def test_alert_job_with_the_right_title_and_city_reaches_the_digest(db, site, title):
-    """An alert email never lists the skills, so their absence mustn't sink a good job."""
+def test_alert_job_with_the_right_title_is_listed_as_not_checked(db, settings, site, title):
+    """An alert email never lists the skills, so the job can't be a match, but isn't lost."""
     raw = (Path(__file__).parent / "fixtures" / "alerts" / f"{site}.eml").read_bytes()
     item = next(j for j in alerts.parse_alert(raw).jobs if j.title == title)
     user = make_user(
@@ -518,13 +521,17 @@ def test_alert_job_with_the_right_title_and_city_reaches_the_digest(db, site, ti
         work_mode=item.work_mode,
     )  # fmt: skip
     matching.score_user(db, user.id)
-    assert match.score >= 60 and not match.filtered
+    assert match.score == 50 and not match.checked and not match.filtered
     assert not any("none of your skills" in r["text"] for r in match.reasons)
+    d = digest.build(db, user, db.get(Preference, user.id), settings)
+    assert d.match_ids == [] and d.unchecked_ids == [match.id]
+    for part in (d.text, d.telegram, d.html):
+        assert "Not checked" in part and item.title in part
     # A full description that names other technologies does count as missing skills.
     job.partial, job.jd_text = False, "You'll write Java, Spring Boot and Kafka on AWS."
     db.commit()
     matching.score_user(db, user.id)
-    assert match.score < 60
+    assert match.score < 30
 
 
 def test_alert_snippets_still_lose_on_title_seniority_and_experience(db):
@@ -534,8 +541,8 @@ def test_alert_snippets_still_lose_on_title_seniority_and_experience(db):
         job, _ = make_job(db, user, title=title, jd=snippet, partial=True, work_mode=None)
         return score_job(load_profile(db, user.id), job, db.get(Company, job.company_id))
 
-    assert score("Sales Executive").score < 60
-    assert score("Senior Backend Engineer").score < 60
+    assert score("Sales Executive").score == 0
+    assert score("Senior Backend Engineer").score < 50
     assert score("Backend Engineer", "Acme · 6-9 Yrs · Bengaluru").filtered
     fit = score("Backend Engineer", "Acme · 1-3 Yrs · Bengaluru")
     assert any("within your band" in r["text"] for r in fit.reasons)
@@ -646,37 +653,47 @@ def test_a_location_without_a_city_is_unknown_not_wrong(db, location):
 
 
 def _read(db, user, job, **parsed):
-    job.jd_parsed = {**PARSED, "salary": None, **parsed}
+    if "required_skills" in parsed:
+        parsed = {"core_skills": parsed["required_skills"][:1], **parsed}
+    job.jd_parsed = {**READ, "salary": None, **parsed}
     db.commit()
     return _score(db, user, job)
 
 
-def test_a_perfect_job_scores_100_and_unset_preferences_do_not_count(db):
+def test_a_perfect_job_scores_100_and_extras_only_order_equal_jobs(db):
     user = make_user(db)
     job, _ = make_job(db, user)
     assert _read(db, user, job, required_skills=["Python"], nice_to_have_skills=[]).score == 100
     db.get(Preference, user.id).include_keywords = ["fintech"]
     db.commit()
-    assert _read(db, user, job, required_skills=["Python"], nice_to_have_skills=[]).score < 100
+    without = _read(db, user, job, required_skills=["Python"], nice_to_have_skills=[])
+    job.jd_text += " A fintech company."
+    with_it = _read(db, user, job, required_skills=["Python"], nice_to_have_skills=[])
+    assert without.score == with_it.score == 100 and without.bonus < with_it.bonus
 
 
 def test_core_checks_cap_the_score(db):
     user = make_user(db)
     other, _ = make_job(db, user, title="Data Analyst")
-    assert _read(db, user, other, required_skills=["Python"]).score <= 30
+    assert _read(db, user, other, required_skills=["Python"]).score == 0
     job, _ = make_job(db, user)
     most_missing = _read(db, user, job, required_skills=["Java", "Spring", "Kafka", "Python"])
-    assert most_missing.score <= 55
+    assert most_missing.score <= 35
     senior, _ = make_job(db, user, title="Senior Backend Engineer", jd="Python. " * 40)
     r = _read(db, user, senior, required_skills=["Python"], years_min=None, years_max=None)
-    assert r.score <= 55
+    assert r.score <= 45
+    # Years that look close don't lift the limit.
+    r = _read(db, user, senior, required_skills=["Python"], years_min=2, years_max=5)
+    assert r.score <= 45
+    r = _read(db, user, job, required_skills=["Python"], students_only=True)
+    assert r.score <= 20 and any("current students" in x["text"] for x in r.reasons)
 
 
 def test_a_snippet_never_outranks_a_read_description(db):
     user = make_user(db)
     snippet, _ = make_job(db, user, jd="Python, FastAPI, PostgreSQL · 0-2 Yrs", partial=True)
     full, _ = make_job(db, user, company="Beta")
-    assert 60 <= _score(db, user, snippet).score <= 75 < _read(db, user, full).score
+    assert _score(db, user, snippet).score == 50 < _read(db, user, full).score
 
 
 def test_implied_and_alternative_skills():
@@ -694,7 +711,7 @@ def test_pay_counts_only_when_both_sides_are_known(db):
     unknown = _read(db, user, job)
     low = _read(db, user, job, salary={**pay, "max": 600000})
     fine = _read(db, user, job, salary={**pay, "max": 1500000})
-    assert low.score < unknown.score <= fine.score
+    assert low.score == unknown.score == fine.score and low.bonus < fine.bonus
     assert any("tops out below" in r["text"] for r in low.reasons)
 
 
@@ -703,3 +720,95 @@ def test_years_wordings():
     assert years_from_text("We are looking for 3+ years of experience") == (3, None)
     text = "Our founders bring 20 years of experience. You have 2-4 years of experience."
     assert years_from_text(text) == (2, 4)
+
+
+# Postings a Python and React developer should or shouldn't be shown. Each irrelevant one also
+# lists skills they know, which once carried it past 60.
+SIDE = ["SQL", "Git", "JavaScript"]
+
+
+@pytest.mark.parametrize(
+    "title, core, other, shown",
+    [
+        ("Software Engineer", ["Python"], ["FastAPI", "PostgreSQL", "Docker", "AWS"], True),
+        ("Software Engineer", ["Java / Python / Go"], ["SQL", "Git"], True),
+        ("Backend Developer", ["Python", "Django"], ["REST APIs", "SQL", "Redis", "Git"], True),
+        ("Software Engineer", ["React", "TypeScript"], ["JavaScript", "HTML", "Git"], True),
+        ("Software Engineer - SAP ABAP", ["SAP ABAP"], SIDE, False),
+        ("Software Engineer - Salesforce", ["Salesforce", "Apex"], SIDE, False),
+        ("Software Engineer", ["Java", "Spring Boot"], [*SIDE, "Docker", "REST APIs"], False),
+        ("Software Engineer", ["C#", ".NET"], SIDE, False),
+        ("Software Engineer - Android", ["Kotlin", "Android"], SIDE, False),
+        ("Software Engineer", ["C++", "Embedded C"], ["RTOS", "Python", "Git"], False),
+    ],
+)
+def test_the_core_skills_decide(db, title, core, other, shown):
+    stacks = ["Python", "FastAPI", "React", "JavaScript", "PostgreSQL", "Docker", "Git"]
+    user = make_user(
+        db, roles=[{"title": "Software Engineer"}, {"title": "Backend Developer"}], stacks=stacks
+    )
+    job, _ = make_job(db, user, title=title)
+    r = _read(db, user, job, required_skills=core + other, core_skills=core, nice_to_have_skills=[])
+    assert r.checked and (r.score >= 60) is shown, r.score
+
+
+def test_related_skills_count_half():
+    have = {"javascript": "JavaScript", "fastapi": "FastAPI"}
+    assert sk.credit("JavaScript", have) == 1
+    assert sk.credit("TypeScript", have) == sk.credit("Django", have) == 0.5
+    assert sk.credit("Java", have) == 0
+
+
+def test_core_skills_are_cleaned():
+    out = parse.clean({"required_skills": ["Java", "Git"], "core_skills": ["java", "Spring"]})
+    assert out["core_skills"] == ["Java", "Spring"]
+    assert out["required_skills"] == ["Spring", "Java", "Git"]
+    assert parse.clean({"students_only": "yes"})["students_only"] is False
+
+
+def test_a_job_without_known_requirements_is_not_checked(db):
+    user = make_user(db)
+    job, _ = make_job(db, user)
+    empty = _read(db, user, job, required_skills=[], core_skills=[], nice_to_have_skills=[])
+    assert not empty.checked and empty.score == 50 and empty.source == "ai"
+    # Read before core skills were asked for: waits to be read again.
+    job.jd_parsed = {**READ, "v": 1}
+    old = _score(db, user, job)
+    assert not old.checked and old.source == "keywords" and parse.needs_parse(job)
+
+
+def test_unread_descriptions_are_listed_only_after_a_while_then_can_still_match(db, settings):
+    user = make_user(db, notify_telegram=False)
+    pref = db.get(Preference, user.id)
+    job, match = make_job(db, user, jd="Python, FastAPI and PostgreSQL. " * 10)
+    matching.score_user(db, user.id)
+    assert match.score == 50 and not match.checked
+    assert digest.build(db, user, pref, settings).unchecked_ids == []  # the AI may get to it
+    match.created_at = now_utc() - timedelta(days=3)
+    db.commit()
+    assert digest.build(db, user, pref, settings).unchecked_ids == [match.id]
+    match.unchecked_sent_at = now_utc()
+    job.jd_parsed = READ
+    db.commit()
+    matching.score_user(db, user.id)
+    d = digest.build(db, user, pref, settings)
+    assert d.unchecked_ids == [] and d.match_ids == [match.id]
+
+
+def test_sending_marks_not_checked_jobs_so_they_are_listed_once(db, settings, monkeypatch):
+    user = make_user(db, notify_telegram=False)
+    _, match = make_job(db, user, jd="Acme", partial=True)
+    matching.score_user(db, user.id)
+    monkeypatch.setattr(notify, "send_email", lambda *a: notify.Sent("email", True, "Emailed"))
+    assert digest.run_all(db, settings)[user.id]["jobs"] == 1
+    assert match.unchecked_sent_at is not None and match.digested_at is None
+    assert digest.build(db, user, db.get(Preference, user.id), settings).unchecked_ids == []
+
+
+def test_read_jobs_do_not_crowd_out_unread_ones(db):
+    user = make_user(db)
+    for i in range(5):
+        make_job(db, user, company=f"Read {i}", jd_parsed=READ)
+    unread, _ = make_job(db, user, company="Unread")
+    matching.score_user(db, user.id)
+    assert unread.id in [j.id for j, _ in matching._to_read(db, user.id, limit=1)]

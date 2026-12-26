@@ -91,6 +91,7 @@ def home(
             Match.user_id == user.id,
             Match.status.in_(("new", "shown")),
             Match.filtered.is_(False),
+            Match.checked,
             Match.score >= threshold,
             Job.closed_at.is_(None),
             ~select(Application.id)
@@ -104,7 +105,9 @@ def home(
         or 0
     )
     rows = db.execute(
-        fresh.order_by(Match.score.desc(), Job.first_seen.desc()).limit(TOP_MATCHES)
+        fresh.order_by(Match.score.desc(), Match.bonus.desc(), Job.first_seen.desc()).limit(
+            TOP_MATCHES
+        )
     ).all()
     ids = [j.id for j, _, _ in rows]
     srcs = _sources(db, ids, user)

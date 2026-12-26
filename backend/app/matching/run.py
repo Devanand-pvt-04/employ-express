@@ -25,7 +25,7 @@ from app.models import Company, Job, Match, MatchState, Preference, User
 
 log = logging.getLogger("employexpress.matching")
 
-PREFILTER_MIN = 35  # keyword score a job needs before the AI reads it
+PREFILTER_MIN = 15  # keyword score (50 at most) a job needs before the AI reads it
 BATCH = 200
 MAX_WAIT_S = 20  # longest wait for Groq's per-minute limit before giving up for this run
 
@@ -80,6 +80,8 @@ def score_user(db: Session, user_id: int, budget: Budget | None = None) -> int:
             match.reasons = result.reasons
             match.filtered = result.filtered
             match.score_source = result.source
+            match.checked = result.checked
+            match.bonus = result.bonus
             match.scored_at = now
             done.add(match.id)
         state.last_scored_at = now
@@ -103,7 +105,8 @@ def _to_read(db: Session, user_id: int, limit: int = 40) -> list[tuple[Job, Comp
             Job.closed_at.is_(None),
             Job.partial.is_(False),
         )
-        .order_by(Match.score.desc(), Job.first_seen.desc())
+        # Unread first: read jobs, which score higher, would otherwise fill the whole page.
+        .order_by(Match.score_source == "ai", Match.score.desc(), Job.first_seen.desc())
         .limit(limit * 4)
     ).all()
     return [(j, c) for j, c in rows if parse.needs_parse(j)][:limit]

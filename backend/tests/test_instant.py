@@ -53,6 +53,7 @@ def strong(db, user, n=1, score=90, **kw) -> list[Match]:
     out = []
     for i in range(n):
         _, match = make_job(db, user, company=f"Acme {i}", **kw)
+        match.checked = True
         match.score, match.created_at = score - i, NOON - timedelta(hours=1)
         match.reasons = [{"good": True, "text": "Title matches Backend Engineer", "kind": "title"}]
         out.append(match)

@@ -55,6 +55,7 @@ def status(
         unscored=count(Match.score.is_(None)),
         ai_read=count(Match.score_source == "ai"),
         above_threshold=count(
+            Match.checked,
             Match.score >= pref.score_threshold,
             Match.filtered.is_(False),
             Match.digested_at.is_(None),
@@ -80,7 +81,8 @@ def preview(
 ):
     """What the next digest would hold right now."""
     d = digest.build(db, user, _pref(db, user), settings)
-    return DigestPreview(subject=d.subject, text=d.text, jobs=len(d.match_ids), more=d.more)
+    jobs = len(d.match_ids) + len(d.unchecked_ids)
+    return DigestPreview(subject=d.subject, text=d.text, jobs=jobs, more=d.more)
 
 
 @router.post("/digest/test", response_model=DigestTestResult)
